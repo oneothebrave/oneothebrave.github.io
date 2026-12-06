@@ -58,9 +58,13 @@ decoder层同样也有self-attention和FFNN, 但与encoder不同的是，它多�
 >
 >   “*可能你会有疑问。怎么算两句话，用句号问号等标点符号区分吗？这段话算几句话？*” 这算一句话。因为标点符号只是软约束，是概率模式，而不是硬约束。默认情况下，模型不会把它“结构化地”识别成两句话，只会当成一个连续 token 序列处理。
 >
->   要想显式地把句子分成多句话，可以采用分隔符 **[SEP]**, 比如: "AI is helpful.[SEP] I love AI"， 此时batch\_size=2。
+>   如果想在同一条输入里显式区分多句话，可以采用分隔符 **[SEP]**（常见于 BERT 等模型），比如: `"AI is helpful. [SEP] I love AI"`。注意，此时它们仍然被拼接在**同一个序列**中，占用的是 `seq_len` 维度，因此 **batch\_size 依然为 1**（形状为 `[1, seq_len, d_model]`），两句话之间默认仍会共享 attention。
 >
->   还有一种方法是完全拆开: batch = ["AI is helpful", "I love AI"] 这样两句话完全独立，不共享attention
+>   如果要真正让模型把它们当成两个独立样本并行处理，需要完全拆开组成一个 batch: `batch = ["AI is helpful", "I love AI"]`。此时 **batch\_size = 2**，两句话完全独立，不共享 attention。
+>
+>   在实际工程与训练中，除了直接传入字符串数组外，常见的形成 batch 的方法还有：
+>   1. **DataLoader + 动态 Padding / 分桶（Bucketing）**：由 `DataLoader` 每次从数据集中取出 `batch_size` 条样本，再通过 `collate_fn`（如 `DataCollatorWithPadding`）动态补齐（Pad）到当前 batch 内最长序列的长度，拼成 `[batch_size, max_len]` 的张量；如果先按相近长度分桶再组 batch，还能大幅减少 `[PAD]` 带来的无效计算。
+>   2. **文本切块（Chunking / 固定长度切片）**：在预训练或处理长文档时，先将大量文本 tokenize 成一维 token ID 流（文档间用 `[EOS]` 隔开），再按固定窗口长度 `block_size`（如 `1024`、`2048`）切成 `N` 段，直接堆叠成 `[N, block_size]` 的 batch（此时 `batch_size = N`），无需 padding，计算利用率高。
 >
 > - seq\_len : 每个序列的**token 数**（有多少行）
 >
