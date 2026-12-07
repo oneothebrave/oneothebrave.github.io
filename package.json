@@ -13,5 +13,8 @@
   "license": "ISC",
   "dependencies": {
     "vitepress": "^1.6.4"
+  },
+  "devDependencies": {
+    "markdown-it-mathjax3": "^4.3.2"
   }
 }

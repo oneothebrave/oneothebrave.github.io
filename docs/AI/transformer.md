@@ -1,747 +1,676 @@
-# Transformer底层逻辑：从token到生成
+---
+title: Transformer 底层逻辑：从 Token 到生成
+description: 从直观翻译案例出发，系统拆解 Transformer 的 Embedding、Self-Attention、Multi-Head Attention、残差连接、FFN、Decoder 自回归生成与 KV Cache 底层原理。
+---
 
-内容参考自[The Illustrated Transformer](https://jalammar.github.io/illustrated-transformer/)，非常棒的文章。
+# Transformer 底层逻辑：从 Token 到生成
 
-再加上一些深入的补充以及一些理解
+> 本文内容参考自 Jay Alammar 的经典文章 [The Illustrated Transformer](https://jalammar.github.io/illustrated-transformer/)，在此基础上补充了大量底层推导、矩阵视角拆解以及面向现代大语言模型（LLM）的工程思考。
 
+## Overview：宏观视角看 Transformer
 
+我们从一个非常简单又常用的情景开始：**翻译**。输入一个英文句子，经过模型处理，输出它的法语翻译。
 
+<figure>
 
+![Transformer 黑盒翻译示意图：输入 I am Batman，输出 Je suis Batman](/images/transformer-1.jpg)
 
-# Overview
+<figcaption>图 1：从外部视角看，Transformer 可以视作一个“输入源句 → 输出译文”的黑盒模型</figcaption>
+</figure>
 
-我们从一个非常简单又常用的情景开始：翻译。输入一个句子，经过model处理，输出它的法语翻译
+Transformer 模型在其中做了什么事呢？以原始的 **Encoder-Decoder** 架构（如经典翻译场景）为例，拆开这个黑盒，就会发现它由两大核心部分组成：**Encoders（编码器组）** 和 **Decoders（解码器组）**。
 
-![image.png](/images/transformer-1.png)
+<figure>
 
-Transformer 模型在其中做了什么事呢？这里以 Encoder-Decoder 架构（如原始翻译场景）为例，就能发现它是由两大主要部分组成：**Encoders** 和 **Decoders**
+![Transformer 内部由 Encoders 和 Decoders 两大部分组成](/images/transformer-2.jpg)
 
-![image.png](/images/transformer-2.png)
+<figcaption>图 2：Transformer 架构由 Encoders 与 Decoders 两大模块串联而成</figcaption>
+</figure>
 
-**Encoders**是由一组encoder组成(堆叠层数 N 是超参数，原始论文为 N=6，现代模型一般为 12、24、32 层不等)。**Decoders**则是由一组decoder组成
+**Encoders** 由一组堆叠的 Encoder 层组成（堆叠层数 $N$ 是超参数，原始论文为 $N=6$，现代模型一般为 12、24、32 层不等）；**Decoders** 则由一组相同数量的 Decoder 层堆叠而成。
 
-![image.png](/images/transformer-3.png)
+<figure>
 
-每个encoder在**结构**上都是一摸一样的。注意，仅仅在**结构**上一样，在**权重**上是不一样的(关于权重，这个后面会讲到)。每个encoder由两部分组成: S**elf-Attention**和**Feed Forward Neural Network**
+![Encoders 与 Decoders 分别由多层编码器与解码器堆叠而成](/images/transformer-3.jpg)
 
-![image.png](/images/transformer-4.png)
+<figcaption>图 3：多层堆叠的 Encoder 与 Decoder 结构</figcaption>
+</figure>
 
-输入进入encoder层后，首先会流入self-attention层。该层帮助encoder在encode特定单词时关注输入句子中的其他单词。我们将在本文后面更详细地探讨self-attention机制。
+每个 Encoder 在**结构**上都是一模一样的。注意，仅仅在**结构**上一样，在**权重**上是不一样的（关于权重，后面会详细讲到）。每个 Encoder 由两部分组成：**Self-Attention** 和 **Feed-Forward Neural Network（FFNN）**。
 
-self-attention层的输出会被喂给FFNN(Feed Forward Neural Network)层。
+<figure>
 
-decoder层同样也有self-attention和FFNN, 但与encoder不同的是，它多了一层Encoder-Decoder Attention层，也叫Cross-attention层 
+![单个 Encoder 内部结构：Self-Attention 与 Feed-Forward Neural Network](/images/transformer-4.jpg)
 
-![image.png](/images/transformer-5.png)
+<figcaption>图 4：单个 Encoder 层由 Self-Attention 和 FFNN 两个子层构成</figcaption>
+</figure>
 
-以上就是Encoder和Decoder的概述。接下去我们深入到核心部分 **Encoder**
+输入进入 Encoder 层后，首先会流入 Self-Attention 层。该层帮助 Encoder 在编码特定单词时关注输入句子中的其他单词，我们将在后文详细探讨这一机制。随后，Self-Attention 层的输出会被送入 FFNN（Feed-Forward Neural Network）层。
 
+Decoder 层同样包含 Self-Attention 和 FFNN，但与 Encoder 不同的是，它在两者之间多了一层 **Encoder-Decoder Attention** 层，也叫 **Cross-Attention** 层。
 
+<figure>
 
-# Let us ~~encoding~~ embedding
+![单个 Decoder 内部结构：包含 Self-Attention、Encoder-Decoder Attention 与 FFNN](/images/transformer-5.jpg)
 
-从概述部分的例子，我们了解到了输入（*I am Batman*）会先流入encoder层，然后经过一系列处理最终输出 : *Je suis Batman*。问题是encoder怎么会认识 “I am Batman”这句话？如果我改成 “我是蝙蝠侠” / “Ik ben Batman” / …  等不同的语言，显然同样可以成功。为什么呢？encoder，或者说Transformer怎么能懂这么多国的语言呢 ？
+<figcaption>图 5：相比 Encoder，Decoder 在中间多了一层 Encoder-Decoder Attention（Cross-Attention）</figcaption>
+</figure>
 
-答案就是：不，它不懂，它只知道数学运算。
+以上就是 Encoder 和 Decoder 的宏观概述。接下来，我们深入到核心的第一站——输入是如何变成矩阵的。
 
-在输入传入encoder之前，会先进行一个很重要的必需的操作：**Embedding**
+## Embedding：从文本到向量
 
-在 PyTorch 等主流框架中，输入矩阵 X 的 shape 为 [seq\_len, d<sub>model</sub>]，即每一行对应一个 token 的 embedding 向量，这样才能直接右乘权重矩阵 W。行向量就是一个 1✖️n  的矩阵，我们描述一个矩阵的形状，通常说这个矩阵是几行几列的，比如3✖️4 就是一个三行四列的矩阵。与Transformer打交道的就是矩阵。
+从概述部分的例子，我们了解到输入（*I am Batman*）会先流入 Encoder 层，经过一系列处理最终输出 *Je suis Batman*。问题是：Encoder 怎么会认识 “I am Batman” 这句话？如果我改成 “我是蝙蝠侠” / “Ik ben Batman” 等不同语言，它显然同样可以成功。为什么 Transformer 能“懂”这么多国家的语言呢？
 
+答案就是：**不，它不懂，它只知道数学运算。**
 
+在输入传入 Encoder 之前，必须先经过一个至关重要的操作：**Embedding**。
+
+在 PyTorch 等主流框架中，单条样本的输入矩阵 $X$ 形状为 `[seq_len, d_model]`，即每一行对应一个 token 的 embedding 向量，这样才能直接右乘权重矩阵 $W$。行向量就是一个 $1 \times n$ 的矩阵；通常我们用“几行几列”来描述矩阵的形状，比如 $3 \times 4$ 就是一个三行四列的矩阵。与 Transformer 打交道的，自始至终都是矩阵。
 
 > [!NOTE]
+> 在研究 Transformer 的过程中，经常可以看到张量维度写作 `[batch_size, seq_len, d_model]`：
 >
-> 在研究Transformer的过程中经常可以看到说某个矩阵其维度为：[batch\_size, seq\_len, d<sub>model</sub>]
+> - **`batch_size`**：**一次并行处理的样本数量**。比如值为 `2`，就代表同时处理两条独立输入。
 >
-> - batch\_size: **一次并行处理的样本数量**。比如值为2，就代表同时处理两句话。
+>   “*可能你会有疑问：怎么算两句话？用句号、问号等标点符号区分吗？这段话算几句话？*”这算一句话。因为标点符号只是软约束、概率模式，而不是硬约束。默认情况下，模型不会把它“结构化地”识别成两句话，只会当成一个连续 token 序列处理。
 >
->   “*可能你会有疑问。怎么算两句话，用句号问号等标点符号区分吗？这段话算几句话？*” 这算一句话。因为标点符号只是软约束，是概率模式，而不是硬约束。默认情况下，模型不会把它“结构化地”识别成两句话，只会当成一个连续 token 序列处理。
+>   如果想在同一条输入里显式区分多句话，可以采用分隔符 **`[SEP]`**（常见于 BERT 等模型），比如 `"AI is helpful. [SEP] I love AI"`。注意，此时它们仍然被拼接在**同一个序列**中，占用的是 `seq_len` 维度，因此 **`batch_size` 依然为 `1`**（形状为 `[1, seq_len, d_model]`），两句话之间默认仍会共享 attention。
 >
->   如果想在同一条输入里显式区分多句话，可以采用分隔符 **[SEP]**（常见于 BERT 等模型），比如: `"AI is helpful. [SEP] I love AI"`。注意，此时它们仍然被拼接在**同一个序列**中，占用的是 `seq_len` 维度，因此 **batch\_size 依然为 1**（形状为 `[1, seq_len, d_model]`），两句话之间默认仍会共享 attention。
->
->   如果要真正让模型把它们当成两个独立样本并行处理，需要完全拆开组成一个 batch: `batch = ["AI is helpful", "I love AI"]`。此时 **batch\_size = 2**，两句话完全独立，不共享 attention。
+>   如果要真正让模型把它们当成两个独立样本并行处理，需要完全拆开组成一个 batch：`batch = ["AI is helpful", "I love AI"]`。此时 **`batch_size = 2`**，两句话完全独立，不共享 attention。
 >
 >   在实际工程与训练中，除了直接传入字符串数组外，常见的形成 batch 的方法还有：
 >   1. **DataLoader + 动态 Padding / 分桶（Bucketing）**：由 `DataLoader` 每次从数据集中取出 `batch_size` 条样本，再通过 `collate_fn`（如 `DataCollatorWithPadding`）动态补齐（Pad）到当前 batch 内最长序列的长度，拼成 `[batch_size, max_len]` 的张量；如果先按相近长度分桶再组 batch，还能大幅减少 `[PAD]` 带来的无效计算。
->   2. **文本切块（Chunking / 固定长度切片）**：在预训练或处理长文档时，先将大量文本 tokenize 成一维 token ID 流（文档间用 `[EOS]` 隔开），再按固定窗口长度 `block_size`（如 `1024`、`2048`）切成 `N` 段，直接堆叠成 `[N, block_size]` 的 batch（此时 `batch_size = N`），无需 padding，计算利用率高。
+>   2. **文本切块（Chunking / 固定长度切片）**：在预训练或处理长文档时，先将大量文本 tokenize 成一维 token ID 流（文档间用 `[EOS]` 隔开），再按固定窗口长度 `block_size`（如 `1024`、`2048`）切成 $N$ 段，直接堆叠成 `[N, block_size]` 的 batch（此时 `batch_size = N`），无需 padding，计算利用率高。
 >
-> - seq\_len : 每个序列的**token 数**（有多少行）
->
-> - d<sub>model</sub>: 每个 token 的**向量维度**，也叫隐藏状态维度(有多少列)
+> - **`seq_len`**：每个序列的 **token 数**（矩阵有多少行）。
+> - **`d_model`**：每个 token 的**向量维度**，也叫隐藏状态维度（矩阵有多少列）。
 
+下面展示了一个 $1 \times 4$ 的行向量和一个 $3 \times 4$ 的矩阵，下标代表该元素所在的行列位置：
 
+$$
+\begin{bmatrix}
+a_{11} & a_{12} & a_{13} & a_{14}
+\end{bmatrix}
+\qquad\qquad
+\begin{bmatrix}
+a_{11} & a_{12} & a_{13} & a_{14} \\
+a_{21} & a_{22} & a_{23} & a_{24} \\
+a_{31} & a_{32} & a_{33} & a_{34}
+\end{bmatrix}
+$$
 
-这里展示了一个1✖️4和一个3✖️4的矩阵，下标代表该参数所在的行列数
+回到我们的例子：传给 Encoder 的是一句话 “I am Batman”，这句话是怎么被 embedding 成矩阵的呢？矩阵中的数字又是什么？
 
-![image.png](/images/transformer-10.png)
+在 Embedding 之前，还需要一步操作，叫做 **Tokenization（分词）**。顾名思义，就是把输入的句子切分成一个个基本单元。
 
-这里我们传给encoder的是一句话”I am Batman”，这句话是怎么被embedding成矩阵的呢？矩阵中的数字又是什么呢？
+<figure>
 
-在Embedding之前，还需要一个操作，叫做**Tokenization。** 顾名思义，就是把prompt(也就是输入的句子)分成一个个单词。
+![Tokenization 示意图：将 I am Batman 切分为三个词元](/images/transformer-6.jpg)
 
-![image.png](/images/transformer-6.png)
+<figcaption>图 6：Tokenization 将原始输入句子切分为离散的词元</figcaption>
+</figure>
 
-这里”I am Batman”被分成了三个单词，尽管经过tokenizer,句子已经成为一个个单词了，但它们还是人类的单词，transformer只与矩阵打交道。那么接下来就要把一个个单词转化为向量，再把这些向量组合起来，矩阵就出现了。想象有一张很大的vocabulary表，并给每个单词约定了一个id，类似于：
+这里 “I am Batman” 被分成了三个词。尽管经过 Tokenizer 切分，它们依然是人类可读的字符串，而 Transformer 只与矩阵打交道。因此接下来需要把每个词转化为向量，再拼成矩阵。想象模型内部有一张很大的 **Vocabulary（词表）**，为每个词元约定了唯一的整数 ID，类似于：
 
+<figure>
 
+![词表（Vocabulary）映射示意图：每个词元对应唯一的整数 Token ID](/images/transformer-7.jpg)
 
-![image.png](/images/transformer-7.png)
+<figcaption>图 7：词表将每个词元映射为一个唯一的整数 ID（此处仅为示意，实际词表规模因模型设计而异）</figcaption>
+</figure>
 
-> 此处仅为示意，实际模型词表大小因设计而异
-> 
+几乎每个词都有了对应的 ID。为什么说“几乎”呢？因为英语单词有不同的时态变化或结尾带 `'s`，更何况人类隔三差五还会创造新词，显然不可能把所有词形都塞进词表。在 Tokenization 阶段，Tokenizer 会把这类词拆分成更细的子词（Subword），分别查找 ID 再组合起来。比如 “I am Batman's enemy”，其中 “Batman's” 会被拆成 `"Batman"` 和 `"'s"`，分别在词表中找到映射 ID，从而获得它的表示。
 
+也许你已经注意到了，用“单词”这个说法并不严谨——实际上它们被称作 **Token**。Token 可以是完整英文单词，也可以是子词片段（如 `"##le"`），甚至可以是 Emoji（如 “🍎”）。这也解释了为什么各大 AI 公司的 LLM API 定价都以 token 为单位（例如 `$4 / million tokens`）。
 
+完成 Tokenization 之后，每个 token 会被映射为一个离散的 **Token ID**。这个 ID 本身不携带任何语义，也没有大小顺序关系，纯粹只是一个索引。接下来进入 **Embedding**。
 
-每一个单词几乎都有了对应的ID。为什么说几乎呢，因为有些单词是不同的时态表示或者结尾带了 ***‘s*,** 更何况人们隔三差五就会创造出一个新词，所以显然不会也不能把所有的单词都录入进这张vocabulary表中，但是在tokenization的时候可以把这种”特殊单词“拆分，找到它们各自的id，再组合起来。比如”I am Batman’s enemy”, 其中”Batman’s” 就会被分成”Batman” 和 “’s”， 然后在表中找到各自映射的id，从而就有了”Batman’s”这类单词的表示。
+Transformer 不会直接对离散 ID 做数学运算，而是通过一个 **Embedding Layer** 将 token ID 映射为连续稠密向量——本质上就是根据 token ID 从训练好的 Embedding 矩阵中“按行查表”。在推理阶段，这张表保持冻结，不参与损失计算或梯度更新；在训练阶段，它则是**可训练参数**，会通过反向传播不断更新。
 
-也许你已经注意到了，用“单词”这个说法并不准确。实际上，它们被称作“token”，token可以是英语单词，也可以是”##le”，甚至可以是“🍎”。 这很好地与tokenization联系了起来。也可以联想到AI公司提供LLM的api都明确标注了价格，比如$4/million token
+<figure>
 
-在完成 tokenization 之后，每个 token 会被映射为一个离散的 token id，这个id不携带意义，没有大小关系，没有语义，只是一个索引。接下来进入到embedding。
+![Embedding 查表示意图：根据 Token ID 从 Embedding 矩阵取出对应向量组成输入矩阵](/images/transformer-8.jpg)
 
-Transformer 并不会直接对离散 id 进行计算，而是通过一个 embedding layer，将 token id 映射为一个连续向量。即embedding 层仅根据 token id 从已训练好的 embedding 矩阵中查找对应向量，即又是一个查表的操作。在推理阶段，参数保持冻结，不参与损失计算或梯度更新。在训练阶段则是**可训练参数**，会通过反向传播被更新。
+<figcaption>图 8：Embedding 层根据 Token ID 查表，将离散索引转为连续向量矩阵</figcaption>
+</figure>
 
-![image.png](/images/transformer-8.png)
+一个 token 对应一个向量，多个 token 堆叠起来就组成了输入矩阵。上面描述的查表操作发生在 **Inference（推理）** 阶段，前提是在 **Training / Pre-training / Fine-tuning（训练）** 阶段已经把这张表训练好了。
 
-一个token对应一个向量，多个token就组成了一个矩阵。这个表是怎么来的呢？我们前面描述的 Embedding阶段的查表操作是在Inference(推理)阶段才会这么做，这么做的前提是Training / Pre-training / Fine-tuning（训练）阶段训练好了这张表。训练阶段做了什么呢？
-
-在训练阶段，embedding 矩阵作为 Transformer 模型的可训练参数之一，通过反向传播和梯度下降最小化语言建模损失，即优化损失函数；训练完成后，该矩阵参数被冻结，在推理阶段仅用于根据 token id 查询对应的向量表示。
-
-
+在训练阶段，Embedding 矩阵作为模型的可训练参数之一，通过反向传播和梯度下降最小化语言建模损失函数；训练完成后，参数冻结，推理时仅用于查表获取向量表示。
 
 > [!NOTE]
->
-> 最开始的，未被训练的embedding矩阵是通过随机初始化得到的，**不包含任何语义信息**，只是满足数值稳定性的随机值。来自于均匀分布，正态分布等。
+> 最开始未经训练的 Embedding 矩阵是通过随机初始化得到的（如均匀分布、正态分布等），**不包含任何语义信息**，只是满足数值稳定性的随机值。
 
+然而，组成句子的 token 集合可能完全相同，顺序不同却会导致语义天差地别——比如 `["dog", "bites", "man"]` 和 `["man", "bites", "dog"]`。在 Transformer 中，Encoder 里的 Self-Attention 计算本身对输入顺序是**置换不敏感（Permutation Equivariant）**的：如果只用 token embedding，这两个句子会产生完全相同的注意力分布，模型根本分不清“狗咬人”还是“人咬狗”。
 
+因此，必须在构造输入表示时显式注入位置信息。原始论文的做法是使用 $\sin / \cos$ 函数生成 **Positional Encoding（PE，位置编码）**——**PE 与 token embedding 维度相同（均为 $d_{\text{model}}$），对应位置逐元素相加**，让后续的 Attention 计算同时利用语义信息与位置信息。现代大语言模型则普遍改用**旋转位置编码（RoPE）**。
 
-然而组成句子的 token 集合可能完全相同，但不同的顺序会导致语义发生变化，比如["dog", "bites", "man"] 和 ["man", "bites", "dog"]会产生完全相同的attention分布。在 Transformer 中，encoder层中的 self-attention 的计算本身对输入顺序是置换不敏感的，如果仅使用 token embedding，模型无法区分这类顺序不同但 token 相同的句子。因此，必须在构造 encoder 输入表示时显式引入位置信息。传统做法是使用sin / cos 生成positional embedding， **PE 与 token embedding 维度相同（均为 d_model），对应位置逐元素相加**，从而使后续的 attention 计算能够同时利用语义信息和位置信息。现代模型已经改用旋转位置编码(RoPE)。
+<figure>
 
+![Token Embedding 与 Positional Encoding 逐元素相加示意图](/images/transformer-9.jpg)
 
-
-![image.png](/images/transformer-9.png)
+<figcaption>图 9：Token Embedding 与 Positional Encoding 逐元素相加，得到注入位置信息后的输入表示</figcaption>
+</figure>
 
 > [!TIP]
+> **你可能会有疑问：Embedding（$E$）与 Positional Encoding（$PE$）相加后，会不会恰好等于另一个词的 $E$ 或 $E + PE$？**
 >
-> 你可能会有疑问：E与PE相加后，会不会出现等于另一个E / E+PE 这种情况？
->
-> 不会。高维空间中向量的数量远大于词汇表的大小，embedding 向量之间的距离分布集中在一个较大的均值附近，因此两个不同 token 的 embedding 向量相加后的结果几乎不会与第三个 token 的 embedding 重合
+> 几乎不会。高维空间中可容纳的向量方向远超词表规模，embedding 向量之间的距离高度集中在一个较大的均值附近，两个向量相加后与第三个 token 向量重合的概率微乎其微。
 
+## Encoder：编码器核心机制
 
+下面是一张 Encoder 层的内部概览。完成前文的嵌入与位置编码后，一组向量（即一个矩阵）作为输入进入 **Self-Attention** 层，接着流入 **Feed-Forward Neural Network** 层，随后作为该层 Encoder 的输出传递给下一层 Encoder。
 
+<figure>
 
+![单层 Encoder 数据流概览：输入向量依次流经 Self-Attention 和 Feed-Forward 层](/images/transformer-11.png)
 
-# Let us encoding
+<figcaption>图 10：Encoder 内部数据流，每个位置向量在 Self-Attention 中交互，在 FFN 中独立变换</figcaption>
+</figure>
 
-这是一张encoder层的概览。在完成之前的步骤后，一组向量（即一个矩阵）作为输入传入**self-attention**层，接着流入feed-forwar neural network层，然后作为该层encoder的输出流入下一层encoder
+现在我们已经清楚了宏观流向：一个矩阵流入第一层 Encoder，经过计算后传给第二层 Encoder，如此往复。那么内部到底做了什么计算？在拆解核心的 **Self-Attention** 之前，先看下面这句话：
 
-![image.png](/images/transformer-11.png)
+> *"The animal didn't cross the street because it was too tired."*
 
-好，现在我们知道了“一个矩阵作为输入流入了第一层encoder，然后做了一些计算，输出的计算结果又作为第二层encoder的输入再进行一些计算” 。那么里面到底做了什么计算呢？在深入了解核心的**self-attention**层做了什么之前，我们先来看这么一句话：
+这句话里的 `"it"` 指的是什么？是 `"The animal"` 还是 `"the street"`？对人类来说一目了然，但模型是怎么判断出来的？
 
-##### ”`The animal didn't cross the street because it was too tired`”
+当模型处理输入序列中的每一个位置时，**自注意力机制（Self-Attention）**让它能够“环顾”整个输入序列的其他位置，计算当前词与其他词之间的关联强弱，从而提取有助于理解当前词的上下文线索。
 
-这句话里的 "it" 指的是什么？The animal 还是 the street ？对人类来说这个问题很简单，但模型是怎么知道的呢。
+<figure>
 
-当模型处理每个单词（输入序列中的每个位置）时，自注意力机制使其能够查看输入序列中的其他位置，查找每个词和其他词之间的联系，寻找有助于更好地编码该单词的线索。
+![Tensor2Tensor 自注意力权重可视化：单词 it 重点关注 The animal](/images/transformer-12.png)
 
-![image.png](/images/transformer-12.png)
+<figcaption>图 11：第 5 层自注意力可视化——编码 “it” 时，模型将最高权重分配给了 “The animal”</figcaption>
+</figure>
 
-你可以通过在 [Tensor2Tensor notebook](https://colab.research.google.com/github/tensorflow/tensor2tensor/blob/master/tensor2tensor/notebooks/hello_t2t.ipynb) 中试验来查看每个词与其他词之间的关联程度
+你也可以在 [Tensor2Tensor Notebook](https://colab.research.google.com/github/tensorflow/tensor2tensor/blob/master/tensor2tensor/notebooks/hello_t2t.ipynb) 中亲自试验，直观观察不同词之间的关联权重。接下来，我们逐步拆解如何用向量与矩阵计算 Self-Attention。
 
-接下来我们来详细了解如何用向量进行self-attention的计算
+### Self-Attention（自注意力机制）
 
+计算 Self-Attention 的**第一步**，是将每个输入向量分别与三个权重矩阵——**Query 矩阵（$W^Q$）、Key 矩阵（$W^K$）、Value 矩阵（$W^V$）**——相乘，得到对应的 `query`、`key`、`value` 向量。如果输入有 3 个 token（如图所示），就会得到 3 组 $(q, k, v)$ 向量。
 
+<figure>
 
-### Self-Attention
+![输入向量乘以 WQ、WK、WV 三个权重矩阵生成 q、k、v 向量](/images/transformer-13.jpg)
 
-计算self-attention的**第一步**是将每个输入的向量与：Query矩阵，Key矩阵，Value矩阵 这三个权重矩阵分别相乘得到query向量，key向量和value向量。因此，如果输入有3个token（图中所示），那么就会有3组query,key,value向量
-
-![image.png](/images/transformer-13.png)
+<figcaption>图 12：通过三组可训练投影矩阵，将每个输入向量映射为对应的 q、k、v 向量</figcaption>
+</figure>
 
 > [!NOTE]
+> **你可能会好奇：$W^Q$、$W^K$、$W^V$ 这三个权重矩阵是什么，它们是怎么来的？**
 >
-> 你可能会疑问Query矩阵，Key矩阵，Value矩阵这三个权重矩阵是什么，它们是怎么来的？
+> 在训练开始前，它们只是由深度学习框架（如 TensorFlow、PyTorch）随机初始化、符合特定分布（如正态分布）的参数矩阵。真正赋予它们“灵魂”的是训练过程。
 >
-> 在训练阶段之前，它们就是由深度学习框架（如Tensorflow,  pyTorch）随机生成的复合特定分布（如正态分布）的参数矩阵。真正赋予它们“灵魂”是在训练过程中。
+> **训练是在已知标签（Label）的前提下，通过梯度下降算法不断更新模型参数（Weights），最小化损失函数，使模型输出分布逼近真实数据分布的过程。**完整闭环包含前向传播、计算损失、反向传播和参数更新。经过海量样本的迭代之后，这三个矩阵逐渐学会了如何提取有意义的特征：
 >
-> <u>训练是在已知**标签（Label）的前提下，通过梯度下降算法更新模型参数（Weights）**，从而**最小化**损失函数，使模型的输出分布不断接近真实数据的分布的过程。</u>  其中包括前向传播，计算损失，反向传播，参数更新这几个过程，其中参数更新就是根据梯度更新矩阵中的数值。在经过百万次的迭代之后，这三个矩阵逐渐学到了如何提取有意义的特征。
+> - $W^Q$ 可能学会在处理动词时，去寻找句子中的主语特征；
+> - $W^K$ 可能学会在处理名词时，将其标记为潜在的主语或宾语特征，以回应 $W^Q$ 的查询；
+> - $W^V$ 可能学会在识别到核心实体时，提取其具体的语义信息（词义、词性、时态等）作为最终聚合的内容。
 >
-> 例如：W<sup>Q</sup> 可能会学到在处理动词时，去寻找句子中的主语特征; W<sup>K</sup>可能会学到在处理名词时，将其标记为潜在的主语或宾语特征，以便回应W<sup>Q</sup>  的寻找;W<sup>V</sup> 可能会学到在识别到核心实体时，提取其具体的语义信息（如词义、词性或时态），作为最终输出的实质内容。这只是拟人化的解释，实际这三个矩阵的 512 或 1024 个维度往往是**高度抽象且交织**的
+> 当然，这只是拟人化的直觉解释；实际模型里 512 或 4096 个维度的特征往往是**高度抽象且交织**的。
 
 > [!TIP]
->
-> - **Q (Query)**：当前 Token 正在“寻找”什么。
-> - **K (Key)**：     当前 Token 能向其他 Token “提供”什么。
-> - **V (Value)**： 当前 Token 携带的“具体信息”。
+> 一句话记住 Q / K / V 的角色分工：
+> - **Q（Query）**：当前 token 正在“寻找”什么；
+> - **K（Key）**：当前 token 能向其他 token “提供”什么特征标签；
+> - **V（Value）**：当前 token 携带的“具体信息内容”。
 
-
-
-query,key,value向量又代表什么呢？可以用一个python字典来类比：
+`query`、`key`、`value` 究竟代表什么？可以用一个 Python 字典来类比：
 
 ```python
 d = {'color': 'blue', 'age': 22, 'type': 'pickup'}
 result = d['color']
 ```
 
-当你在普通字典中查找`query`时，字典会找到匹配的`key`，并返回其对应的`value`。`query`要么有匹配的`key`，要么没有。你可以想象一个模糊字典，其中键不必完全匹配。如果你在上面的字典中查找 `d["species"]`，你可能希望它返回 `pickup`，因为这是与查询最匹配的结果。Attention层执行类似这样的模糊查找，但它并非仅仅寻找最佳`key`。它会根据`query`与每个`key`的匹配程度来组合`values`。
+在普通字典中查找 `query` 时，字典只做精确匹配：要么命中某个 `key` 返回对应的 `value`，要么报错。现在想象一个**模糊字典**——键不必完全一致。如果你去查 `d["species"]`，你可能希望它返回最接近的 `pickup`。Attention 层做的正是这种模糊查找，只不过它不会只挑“最像的那一个 `key`”，而是根据 `query` 与**每一个 `key`** 的匹配程度，按比例加权融合所有 `value`。
 
-它是如何工作的呢？在attention层中，`query`、`key`和`value`都是向量。attention层并不执行哈希查找，而是将`query`向量和`key`向量组合起来，以确定它们的匹配程度，即“attention score”。该层返回values的平均值，并根据“attention score”进行加权。
+在 Attention 层中，`query`、`key`、`value` 都是向量。Attention 并不执行哈希查找，而是通过 `query` 与 `key` 的相似度计算得到 **Attention Score**，再用这组分数对所有 `value` 加权求和：查询序列的每个位置提供一个查询向量，上下文序列充当字典，为每个位置提供键向量和值向量，原始输入向量不会被直接拿来拼接。
 
-查询序列中的每个位置都提供一个查询向量。上下文序列充当字典。上下文序列中的每个位置都提供一个键向量和一个值向量。输入向量不会被直接使用。
+这就是计算 Self-Attention 的**第二步**：计算 **Attention Score**。它决定了编码某个位置的词时，应该给句中其他词分配多少注意力。
 
-这也就是计算self-attention的**第二步**：计算attention score。该分数决定了在对特定位置的单词进行encode时，应该给予输入句子的其他部分多少关注。因此我们需要根据这个词对输入句子中的每个词进行评分。
+<figure>
 
+![Self-Attention 第二步：通过 q1 与 k1、k2、k3 的点积计算注意力分数](/images/transformer-14.jpg)
 
+<figcaption>图 13：以第一个词 “I” 为例，将 q1 分别与所有词的 k 向量做点积得到原始注意力分数</figcaption>
+</figure>
 
-![image.png](/images/transformer-14.png)
+如图所示，Attention Score 的计算方式是将当前词的 `query` 向量与待评分词的 `key` 向量做点积。以第一个词 “I” 为例：
+- 第一个分数 $q_1 \cdot k_1$：代表 “I” 对自身的注意力分数，衡量理解 “I” 时其自身特征有多重要；
+- 第二个分数 $q_1 \cdot k_2$：代表 “I” 对第二个词 “am” 的注意力分数，衡量 “am” 提供了多少上下文线索；
+- 第三个分数 $q_1 \cdot k_3$：代表 “I” 对第三个词 “Batman” 的注意力分数，衡量 “Batman” 提供了多少上下文线索。
 
-如图所示，attention score的计算方式是将`query`向量与待评分词的`key`向量进行点积运算。比如，要计算第一个单词的self-attention,第一个分数就是q1与k1的点积，代表词"I"对其自身的attention score，目的是确定在理解“I”这个词时，它本身的特征有多重要。第二个分数就是q1与k2的点积，代表词“I”对第二个词“am”的attention score，目的是确定在理解“I”这个词时，第二个词“am”提供了多少上下文信息。同理，第三个分数就是q1与k3的的点积，代表词“I”对第三个词“Batman”的attention score，目的是确定在理解“I”这个词时，第三个词“Batman”提供了多少上下文信息。
+**第三步**：缩放（Scale）。由于两个随机初始化向量做点积后，方差约为 $d_k$，点积数值量级会随 $d_k$ 增大而线性放大。因此需要将分数**除以 $\sqrt{d_k}$**（此处 $d_k = 64$，故除以 $8$），**目的是控制点积的方差量级，防止 `Softmax` 进入饱和区间导致梯度消失**。
 
-**第三步**,  由于随机初始化的向量做点积后，其方差约为 d~k~，因此点积的量级随  d~k~ 线性增大, 因此将得到的score**除以 √d~k~（此处 d~k~=64，故为8），目的是控制点积的方差量级，防止 Softmax 进入饱和区间, 导致梯度消失**
+**第四步**：归一化（`Softmax`）。将缩放后的分数转为概率分布，使所有权重均为正数且总和为 `1`，从而实现加权关注。
 
-**第四步**是将第三步得到的值转为概率分布，实现加权关注，即：Softmax。Softmax 会对分数进行归一化处理，使它们全部为正数且总和为 1。
+<figure>
 
+![Self-Attention 第三、四步：除以根号 dk 缩放后经过 Softmax 得到归一化权重](/images/transformer-15.jpg)
 
+<figcaption>图 14：分数除以 √dk 缩放，再经 Softmax 归一化为总和为 1 的概率权重</figcaption>
+</figure>
 
-![image.png](/images/transformer-15.png)
+**第五步**：加权求和。将每个 `value` 向量乘以对应的 `Softmax` 权重并相加，完成信息的加权聚合。如果说前面的 $q$、$k$ 是在“寻找关联”，这一步就是在“提取并融合信息”。`Softmax` 算出的概率本质上是**权重**：
+- **高权重（`0.65`、`0.30`）**：保留该词的大部分特征信息（`value`）；
+- **低权重（`0.05`）**：过滤掉该词大部分无关信息。
 
-**第五步**是将每个value向量乘以softmax score。这一步完成了信息的加权聚合。如果说之前**q**,**k**是在寻找关联，那么这一步就是在提取并融合信息。Softmax算出的概率本质上是**权重**。将权重乘以Value向量，意味着：
+换句话说，$q$ 与 $k$ 的点积只回答了“我该看谁？看多少？”，并不包含这个词真正的语义内容；只有乘以 $v$，模型才能把“注意力比例”转化为“具体的语义表示”。如果没有这一步，模型只知道谁重要，却拿不到重要的数据。
 
-- 高权重(0.65, 0.30)：保留改词的大部分特征信息(value)
+因此，`Softmax` 权重乘以 `value` 再求和的本质意义是：**利用计算出的注意力分布，动态地从所有输入词中提取相关特征，聚合成一个融合了上下文信息的全新向量。**
 
-- 低权重(0.05)：过滤掉该词大部分无关的信息
+<figure>
 
-也就是说，**q**与**k**的点积只负责算出一个比例：”我该看谁？看多少？“  ， 但并不包含这个词真正的表达内容，只有乘以 v ，模型才能把“注意力比例”转化为“具体的语义表示”。如果没有这一步，模型只知道谁重要，但拿不到重要的数据。
+![Self-Attention 第五步：将 Softmax 权重与各 Value 向量相乘并求和得到输出 z1](/images/transformer-16.jpg)
 
-所以softmax乘以value向量，再将结果相加的意义就是：**利用计算出的注意力分布，动态地从所有输入词中提取相关特征，并将它们聚合成一个包含上下文信息的全新向量**。
+<figcaption>图 15：用 Softmax 权重对 Value 向量加权求和，得到融合上下文信息的输出向量 z1</figcaption>
+</figure>
 
+上述计算结果随后会流入 Feed-Forward Neural Network 层。在实际工程实现中，为了充分发挥 GPU 并行加速能力，整个过程都是以**矩阵运算**批量进行的（把同维度向量按行堆叠起来就是矩阵，概念上完全等价）：
 
+**首先**，将输入矩阵 $X$（由所有 token 的 Embedding + Positional Encoding 组成）分别右乘三个权重矩阵 $W^Q$、$W^K$、$W^V$，一次性得到矩阵 $Q$、$K$、$V$：
 
-![image.png](/images/transformer-16.png)
+<figure>
 
+![矩阵形式的 Q、K、V 计算：输入矩阵 X 分别乘以 WQ、WK、WV](/images/transformer-17.png)
 
+<figcaption>图 16：矩阵视角下的 Q、K、V 线性投影</figcaption>
+</figure>
 
-上述步骤的计算结果就会继续流入feed-forward neural network层。在实际实现中，为了加快处理速度，该计算以矩阵形式进行（将同维度的向量组合起来其实就是矩阵，所以在理解上并没有什么不同）
+**最后**，一步矩阵公式直接算出输出矩阵 $Z$：
 
-**首先**将由一个个token经过embedding+positional-embedding组成的**输入矩阵X**去乘以**Query, Key, Value 三个权重矩阵**得到**Query, Key, Value矩阵**
+<figure>
 
-![image.png](/images/transformer-17.png)
+![缩放点积注意力矩阵公式图解：Z = softmax(Q K^T / sqrt(dk)) V](/images/transformer-18.png)
 
+<figcaption>图 17：缩放点积注意力（Scaled Dot-Product Attention）的矩阵计算图解</figcaption>
+</figure>
 
+$$
+Z = \text{Attention}(Q, K, V) = \text{softmax}\!\left(\frac{QK^T}{\sqrt{d_k}}\right)V
+$$
 
-
-
-**最后**，由公式输出 Z 
-
-![image.png](/images/transformer-18.png)
-
-
-
-想象你想自制一杯咖啡，Softmax 告诉你是“65% 的浓缩咖啡”加“30% 的牛奶”加“5%的厚奶泡”。乘以 **v** 的过程就是根据这个配方，真正把咖啡液和牛奶倒进杯子里混合。最后得到的 **z** 就是那杯调好的**卡布奇诺**。
-
-
+想象你在自制一杯咖啡：`Softmax` 告诉你配方是“65% 浓缩咖啡 + 30% 牛奶 + 5% 厚奶泡”；乘以 $V$ 并相加的过程，就是按这个比例把咖啡液、牛奶和奶泡真正倒进杯子里混合；最后得到的 $z$，就是那杯调好的**卡布奇诺**。
 
 > [!NOTE]
+> **$Z$ 的行数严格等于输入序列的长度（`seq_len`）。**
 >
-> **Z的行数严格等于输入序列的长度**。  
->
-> 从向量的视角看的话，第一个token生成的z1在Z的第一行，第二个token生成的z2在Z的第二行 ....
+> 从行向量的视角看：第 1 个 token 对应的上下文表示 $z_1$ 在 $Z$ 的第 1 行，第 2 个 token 对应的 $z_2$ 在 $Z$ 的第 2 行，以此类推。
 
+### Multi-Head Attention（多头注意力）
 
+到这里，你已经理解了 Single-Head Attention（单头注意力）。但如果只有一个头，所有语义关系都被挤在同一个投影子空间里，不同类型的依赖（语法结构、代词指代、位置临近、语义相似）会互相干扰。而 **Multi-Head Attention** 允许模型并行运行 8 个（或更多）独立的注意力头，例如：
 
-### Multi-Head Attention
+- **头 1**：专注于代词指代（“I” 指向谁？）；
+- **头 2**：专注于时态关系（“am” 代表现在时）；
+- **头 3**：专注于情感或专有名词（“Batman” 的特定实体含义）；
+- ……
 
-到这里，你应该对single-head attention有了一定的认知。然而如果只有single-head，所有的语义关系都只能在同一个投影子空间里表达，不同类型的关系（语法依赖、指代关系、位置关系、语义相似）会互相干扰。而multi-head attention则允许模型运行8个（或更多）独立的计算过程，比如
+> 注：以上只是便于理解的拟人化描述，实际上每个头学到的关注模式是在训练中自然涌现的，并非人工预先指定。
 
-- **头 1** 专注于代词指代（“I” 指向谁？）。
-- **头 2** 专注于时态（“am” 代表现在时）。
-- **头 3** 专注于情感或特定专有名词（“Batman” 的特殊含义）
-- ....
+**Multi-Head 是怎么实现的？**
 
-> 这只是直觉上的拟人化描述，实际上每个头学到的模式是通过训练涌现的，并不可预先指定
->
+在工程实现中，通常会先用输入矩阵 $X$ 乘以整体的 $W^Q$、$W^K$、$W^V$，再把结果在特征维度上切分成 $h$ 个低维子矩阵（例如总维度 `512` 切成 `8` 个 `64` 维的子头），也就是**先乘，再分维**。
 
+而在数学形式上，它写作：
 
+$$
+\text{head}_i = \text{Attention}\!\left(XW_i^Q,\; XW_i^K,\; XW_i^V\right)
+$$
 
-**Multi-head 是怎么实现的？**
+即每个头拥有独立的 $W_i^Q$、$W_i^K$、$W_i^V$ 并分别与输入相乘——也就是**先分维，再乘**。两者在数学表达能力上完全等价，工程上采用前者是为了更好利用 GPU 的大矩阵乘法吞吐效率。
 
-在实际实现中，通常依然先用输入矩阵X乘以W<sup>Q</sup>,W<sup>K</sup>,W<sup>V</sup>这三个权重矩阵，然后将每个高维矩阵切分成h个局部低维矩阵。例如，总维度 512 被切成 8 个 64 维的向量(维度就是矩阵拥有的列数)。也就是**先乘，再分维度**。
+切分完成后，这 8 组矩阵各自独立执行 `Score → Scale → Softmax → Weighting` 流程，每个头输出一个相同形状的矩阵 $Z_i$（形状为 `[seq_len, 64]`）。接着把 8 个头的输出 $Z_1, Z_2, \dots, Z_8$ **横向拼接**在一起，再右乘一个输出投影矩阵 $W^O$，得到最终送往 FFNN 的矩阵 $Z$：
 
-从数学上看，它做的是：
-
-![image.png](/images/transformer-19.png)
-
-每个 head 有自己独立的W~Q~<sup>i</sup>， W~K~<sup>i</sup>， W~V~<sup>i</sup>，然后分别乘以输入，也就是**先分维，再乘**。
-
-可以发现，在数学表达能力上两者等价，实际实现中通常采用前者以利用 GPU 的大矩阵运算效率。
-
-**切分**完成后，将这三对各8组矩阵分别独立进行刚才的`Score -> Softmax -> Weighting` 过程,也就是8个单头计算，每个头计算结束都会输出一个**该头的Z**，总共输出8个相同形状的Z矩阵(n行64列，n取决于输入序列，还记得吧)。
-
-接着把8个头的输出*Z1,Z2 ... Z8*横向拼接在一起, 最后再乘一个权重矩阵 W<sup>O</sup>。最终得到一个流向FFNN的矩阵 --- 大写的Z矩阵
-
-![image.png](/images/transformer-20.png)
+$$
+\text{MultiHead}(X) = \text{Concat}(\text{head}_1, \dots, \text{head}_h) W^O
+$$
 
 > [!WARNING]
->
-> 矩阵的横向拼接是指增加列数，如每个单头输出的 **Z** 的拼接
->
-> 矩阵的纵向拼接是指增加行数，如每个单头中每个token对应的输出 **z** 的拼接
+> 注意区分两种拼接方向：
+> - **横向拼接**是指增加**列数**（特征维度），如将多个单头输出的 $Z_i$ 拼成 `[seq_len, 512]`；
+> - **纵向拼接**是指增加**行数**（序列维度），如将多个 token 各自的输出向量 $z_t$ 堆叠成一个矩阵。
 
+下面是多头注意力的完整计算流程示意图：
 
+<figure>
 
-下面是整个流程的示意图：
+![Multi-Head Attention 完整流程图：从输入 X 到多头投影、拼接并乘以 WO 得到输出 Z](/images/transformer-21.jpg)
 
+<figcaption>图 18：Multi-Head Attention 完整数据流示意</figcaption>
+</figure>
 
-![image.png](/images/transformer-21.png)
+整个过程相当于把一个高维语义空间拆成多个“语义子空间”，从不同维度并行建模关系。想象你在评估一名**球员（输入 $X$）**：
 
-整个过程就相当于：把一个高维空间拆成多个“语义子空间”，分别建模不同关系。
-
-想象你在评估一个**球员（输入 X）**：
-
-- **头 1（球探视角）**：关注他的体能、速度、爆发力。
-- **头 2（战术分析视角）**：关注他的跑位、团队配合、防守意识。
-- ......
+- **头 1（球探视角）**：关注他的体能、速度、爆发力；
+- **头 2（战术视角）**：关注他的跑位、团队配合、防守意识；
+- ……
 - **头 8（商业视角）**：关注他的商业价值、粉丝影响力。
 
-最后，你把这些视角的结论汇总，就得到了对这个球员**最全面、立体**的评价
-
-
+最后把这些视角的评估汇总整合，就能得到对这名球员**全面且立体**的评价。
 
 > [!IMPORTANT]
+> 你可能会和我一样，产生下面两个追问：
 >
-> 你可能会同我一样，产生以下几个疑问：
+> **问：为什么要额外乘以一个权重矩阵 $W^O$？**
 >
-> 问：为什么要乘以一个权重矩阵 W<sup>O</sup>？
+> **答**：$W^O$ 承担了**融合与统一**的职责。拼接后的矩阵只是把 8 个头的特征简单排成一排，彼此孤立；乘以 $W^O$ 后，输出向量的每一个维度都能融合来自不同头的信息，完成**跨头特征交互**，决定如何综合所有视角的发现。
 >
-> 答：W<sup>O</sup> 承担了**“融合”**与**“统一”**的任务，最终与W<sup>O</sup> 相乘的那个矩阵的每一个维度都融合了来自不同“头”的特征信息，W<sup>O</sup>让来自不同头的信息进行单向的**跨头交换**, 决定“如何整合所有视角的发现”（产生最终表示）。
+> **问：先切开再拼接的意义到底是什么？**
 >
-> 
->
-> 问：切开再拼凑的意义是什么？
->
-> 答：如果不平均切开，再拼凑，而是直接将输入X与权重矩阵相乘后再直接与W<sup>O</sup>相乘，这就相当于一个single-head与W<sup>O</sup>相乘，那么single-head与multi-head的区别就是是否有W<sup>O</sup>矩阵，显然这是荒谬的。 因为切-->拼的过程中发生的不单是这个看似多余的操作，实则通过“切分”，我们强制模型在 h 个**独立的低维子空间**内都进行 Softmax 归一化。每个头产生的注意力分布（那些0.65，0.05，0.30）是完全不同的，因为**Softmax 是非线性的**。每个头都在自己的空间里做“信息竞争”。比如头 1 在关注“主谓关系”，头 2 在关注“代词指代”。如果不切，所有的特征（语法、语义、时态）被迫在同一个 Softmax 里竞争。由于 Softmax 的特性，它倾向于让“最强”的那个特征统治全局，从而**抹杀了其他弱势但重要的特征**，就失去了多头注意力的多维度观察能力
+> **答**：如果不切分，直接把单头结果乘以 $W^O$，那单头和多头的差别岂不是只剩一个线性矩阵？这显然没有意义。切分再拼接的真正关键在于——**我们强制模型在 $h$ 个独立的低维子空间里各自做了一次非线性的 `Softmax` 归一化**。由于 `Softmax` 是非线性的，它会把概率质量向“最显著”的特征集中；如果所有语义关系（语法、指代、时态）被迫在同一个 `Softmax` 里竞争，最强特征就会统治全局、**抹杀其他弱势但同样关键的线索**。分头计算，才真正释放了多维度并发观察的能力。
 
+### Residual Connection & Layer Norm（残差连接与层归一化）
 
+在每个 Encoder 的每个子层（Self-Attention、FFNN）周围，都包裹着一层 **Residual Connection（残差连接）** 与 **Layer Normalization（层归一化）**，合称 **Add & Norm**。
 
+- **Add（残差连接）** 的数学表达极为简洁：$\text{Output} = x + \text{Sublayer}(x)$。
+- **Norm（Layer Norm）** 将每个 token 隐藏向量的数值分布重新调整为均值为 `0`、方差为 `1` 的标准分布，再做一次可学习的缩放与平移（乘以 $\gamma$、加上 $\beta$），保证无论中间激活值如何波动，传向下一层的数值始终处于可控区间，大幅提升训练稳定性。
 
+残差连接与 Layer Norm 的组合，从根本上缓解了深层网络训练中的**梯度消失（Gradient Vanishing）**和**模型退化（Degradation）**问题，并显著加速收敛。
 
-### The Residuals
+<figure>
 
-在每个encoder中的每个子层（self-attention、ffnn）周围都有一个残差连接: Resudual Connection (Add&norm中的Add).
+![Encoder 中的 Add & Norm 残差连接结构示意图](/images/transformer-22.png)
 
-Add做的事其数学表达式极为简洁：**Output = x + Sublayer(x)**。
-
-Layer norm的任务是将神经元的输出分布重新调整为均值为 0、方差为 1 的标准分布。简单来说，就是将标准化后的向量进行一次线性变换：乘以一个训练出来的系数，再加上一个训练出来的常数。保证了无论输入数据的量级如何波动，传递到下一层的数值始终处于一个“可控”的范围内，从而极大增强了训练的稳定性。
-
-因此残差层的存在解决深层网络在训练过程中面临的**梯度消失（Gradient Vanishing）**和**模型退化（Degradation）**问题，以及控制每层输出的数值分布，加速训练收敛
-
-
-![image.png](/images/transformer-22.png)
-
-
+<figcaption>图 19：原始论文中 Encoder 的残差连接与 Add & Norm 架构</figcaption>
+</figure>
 
 > [!TIP]
+> 为什么 $x + f(x)$ 能防梯度消失、保留原始语义？
 >
-> 由于残差连接引入了 **x+f(x)** 结构，所以当对这个函数求x的偏导时就会得到 **1+f'(x)** 。这样，即使在反向传播的过程中，f'(x)连续多层都非常小（例如接近于0），有了 “1” 的存在，梯度也不会在传播过程中消失，梯度依然能通过那个 “1” 顺畅地流回底层。
->
-> 另外，Self-Attention 是一个极具“侵略性”的操作，它会根据上下文大幅度改写词向量的数值，不加残差连接时，原始 token 的局部特征可能被全局聚合结果所覆盖，导致模型难以利用词本身的静态语义。通过 **x + Attention(x)**，模型在获取上下文信息的同时，强制保留了原始输入的特征。这对于保持语义的一致性至关重要。
+> 1. **梯度高速公路**：对 $x + f(x)$ 求关于 $x$ 的偏导会得到 $1 + f'(x)$。即使反向传播时多层 $f'(x)$ 都非常接近 `0`，有了常数项 `1` 兜底，梯度依然能顺畅流回浅层。
+> 2. **保留原始词义**：Self-Attention 是一个极具“侵略性”的全局混合操作，它会根据上下文大幅改写词向量；如果不加残差连接，原始 token 的自身静态语义容易被全局聚合覆盖。通过 $x + \text{Attention}(x)$，模型在吸收上下文的同时强制保留了原始输入特征。
 
+把 Add & Norm 拆开到每个向量位置上看，数据流如下：
 
+<figure>
 
-如果把add和norm操作具像化表示，看起来就是这样子：
-![image.png](/images/transformer-23.png)
+![Encoder 子层内部每个向量经过 Add & Norm 的细节展开图](/images/transformer-23.png)
 
+<figcaption>图 20：Encoder 内部向量级的 Add & Norm 计算展开</figcaption>
+</figure>
 
+完全相同的残差与归一化模式，也同样应用于 Decoder 的三个子层：
 
-一样的模式同样适用于decoder的子层：
+<figure>
 
+![Encoder 与 Decoder 均在各自子层周围使用 Add & Norm](/images/transformer-24.jpg)
 
-![image.png](/images/transformer-24.png)
+<figcaption>图 21：Encoder 与 Decoder 完整堆叠后的 Add & Norm 连接示意</figcaption>
+</figure>
 
+### Feed-Forward Network（前馈神经网络）
 
+如果说 Attention 层负责处理 **token 之间的水平交互**，那么 FFNN 层就负责对每个 token 进行 **token 内部的深度特征变换**。FFNN 的全称是 **Position-wise Feed-Forward Network**，意味着它对序列中的每一个位置 $x$ 独立应用完全相同的两层全连接变换——由**两个线性层**和一个**非线性激活函数**组成：
 
-### Feed forward neural network
+$$
+\text{FFN}(x) = \max(0,\; xW_1 + b_1)W_2 + b_2
+$$
 
-Attention层是负责处理 token 之间的水平交互，那么 FFNN 层就是负责对每个 token 进行 token 内部的特征转换。FFNN的全称叫 **Position-wise** FFNN，意味着它对序列中的每一个位置 x 独立地应用相同的线性变换。其标准结构包含 <u>两个线性层</u> 和一个*非线性激活函数:*
+我们可以按计算顺序拆解这个公式的三步动作：
 
-
-![image.png](/images/transformer-25.png)
-
-我们可以从FFNN具体做了什么的过程中理解这个函数：
-
-1. **升维**：将输入维度 d<sub>model</sub>（如 512）投影到一个更高的维度 d<sub>ff</sub>（通常是 4 x d<sub>model</sub>，如 2048)。这个过程并不是简单地填补随机数，	    而是模型内部有个学习好的权重矩阵 W<sub>1</sub>，其形状为(512, 2048)。然后通过计算 x · W<sub>1 </sub>就得到了升维后的矩阵
-
-2. **激活函数**：一个非线性函数，我们熟知的 x<sup>2</sup>，x<sup>3</sup> 都是非线形函数，但由于计算效率和梯度稳定性的考量，
-
-​		            我们通常使用 **ReLU ( f(x) = max(0, x) ）** 或 GELU。这一步至关重要，它引入了非线性，使模型能够学习复杂的模式。
-
-3. **降维**：将维度从 2048 压缩回 512，以便与残差连接（Residual Connection）匹配，只保留对当前预测最有用的信息，剔除噪声。同	   样是通过矩阵乘法（乘以一个 (2048, 512) 的矩阵 **W~2~**）实现的。
-
-
+1. **升维**：将输入维度 $d_{\text{model}}$（如 `512`）投影到更高的隐藏维度 $d_{\text{ff}}$（通常是 $4 \times d_{\text{model}}$，如 `2048`）。这不是简单补零，而是右乘可训练权重矩阵 $W_1$（形状 `[512, 2048]`）并加上偏置 $b_1$。
+2. **非线性激活**：引入非线性变换。$x^2$、$x^3$ 虽也是非线性函数，但出于计算效率与梯度稳定性的考量，通常采用 **`ReLU`**（$f(x) = \max(0, x)$）或 **`GELU`**（现代 LLM 更常用 `SwiGLU` 等变体）。这一步让模型具备拟合复杂模式的能力。
+3. **降维**：右乘权重矩阵 $W_2$（形状 `[2048, 512]`）并加上偏置 $b_2$，将维度从 `2048` 压缩回 `512`，以便与残差连接对齐，同时保留对预测最关键的特征、剔除噪声。
 
 > [!NOTE]
+> **为什么必须引入非线性激活函数？**
 >
-> **为什么需要引入一个非线形函数？**
+> 反过来想：如果中间没有激活函数，只有纯粹的线性变换（矩阵乘法），会发生什么？
 >
-> 我们可以反过来理解，如果过程中没有激活函数，只有线形变换(矩阵乘法)会怎么样？
+> 1. 假设升维为 $h = x \cdot W_1$；
+> 2. 假设降维为 $y = h \cdot W_2$；
+> 3. 代入可得 $y = (x \cdot W_1) \cdot W_2 = x \cdot (W_1 \cdot W_2)$；
+> 4. 由于 $W_1 \cdot W_2$ 只是另一个矩阵 $W_{\text{new}}$，整体退化为 $y = x \cdot W_{\text{new}}$。
 >
-> 1. 假设升维是 h = x · W<sub>1</sub>
-> 2. 假设降维是 y = h · W<sub>2</sub>
-> 3. 带入后可得 y = ( x · W<sub>1</sub>) · W<sub>2</sub> = x · (W<sub>1</sub> · W<sub>2</sub>)
-> 4. W<sub>1</sub> · W<sub>1</sub> 只是另一个矩阵 W<sub>new</sub> , 所以 **y = x · W<sub>new</sub>**
->
-> 由此可见，由于矩阵乘法满足结合律，任意多个线性层的复合仍是线性变换，因此等价于单个线性层。这样的函数就相当于上学时学过的二维坐标轴上的**线性变换**，纯线性变换只能在高维空间中划出超平面，无法拟合非线性的数据分布，因此，只能在多维空间中画平面来切分数据。但真实世界的数据可能是环形或螺旋形的，线性平面永远无法将其正确切分。
->
-> 引入**ReLU** 之后，函数变成了 y = max(0, x · W<sub>1</sub>)· W<sub>2</sub>  就具备了拟合任何复杂曲线和边界的能力。
+> 因为矩阵乘法满足结合律，任意多层线性变换复合起来都等价于单层线性变换——在高维空间中只能切出平坦的超平面，永远无法拟合环形、螺旋形等复杂非线性分布。引入 `ReLU` 之后，函数变为 $y = \max(0, x W_1 + b_1) W_2 + b_2$，才真正拥有了逼近任意复杂边界的能力。
 
 > [!IMPORTANT]
+> **$W_1$ 和 $W_2$ 是如何学会“筛选特征”的？**
 >
-> **W<sub>1</sub>**和**W<sub>1</sub>**权重矩阵和Attention层中的**W<sub>Q</sub>,W<sub>K</sub>,W<sub>V</sub>** 三个权重矩阵一样，都是通过海量数据的训练得到的。一开始里面的参数都是随机数，经过升维，激活，降维，变成512维输出，并最终输出一个预测值，再与实际值对比，就得出了一个误差值(Loss)。误差的梯度会顺着网络往回流，如果在之前的 2048 维中，**某个维度的激活导致了最终预测的准确（降低了 Loss）**，梯度优化算法就会**增大** **W<sub>1</sub>**和**W<sub>2</sub>**矩阵中连接该维度的权重。如果某个维度纯粹是噪音，增加了误差，优化算法就会把**W<sub>1</sub>**和**W<sub>2</sub>**矩阵中对应的权重压低，甚至逼近于 0。 就这样，经过海量数据的反复洗礼， **W<sub>1</sub>**和**W<sub>2</sub>**矩阵在数学上自然演化成了一个“过滤器”——高权重的通道保留有用特征，低权重的通道屏蔽无用特征
+> $W_1$ 和 $W_2$ 与 Attention 层的 $W^Q, W^K, W^V$ 一样，都是从随机数出发、经海量数据训练演化而来的。前向传播经过升维、激活、降维输出预测值，与真实标签对比算出误差（Loss）后，梯度沿网络反向回传：如果在 2048 维隐藏空间中，**某个维度的激活降低了 Loss**，优化器就会增大 $W_1$ 和 $W_2$ 中对应通道的权重；如果某个维度只是噪声、推高了误差，其权重就会被不断压低甚至趋近于 `0`。久而久之，$W_1$ 和 $W_2$ 就在数学上自然演化成了一套精密的特征过滤器——高权重通道保留有用语义，低权重通道屏蔽冗余噪声。
 
+至此，Encoder 部分全部拆解完毕。接下来进入负责“生成”的 Decoder。
 
+## Decoder：解码器与自回归生成
 
-至此为止，encoder部分就结束了，接下来进入decoder。
+先来看 Decoder 的整体架构图：
 
+<figure>
 
+![Decoder 整体架构图：包含 Masked Self-Attention、Encoder-Decoder Attention、FFN 以及顶部的 Linear 和 Softmax](/images/transformer-27.jpg)
 
-# Decoder
+<figcaption>图 22：Decoder 堆叠层以及顶部的 Linear 与 Softmax 输出层</figcaption>
+</figure>
 
-我们先来看Decoder的整体架构图：
+在 Transformer 的分工中，Encoder 负责将输入序列编码为上下文感知的隐状态表示；Decoder 则一边参考 Encoder 提供的源句上下文，一边根据已经生成的 token 推测下一个 token。这里暗藏一个核心矛盾：**训练时我们知道完整答案，推理时却不知道。**模型必须在同一套架构下，既能在训练阶段并行处理整个目标序列（否则训练慢到不可接受），又能在推理阶段严格保证“不能偷看未来”。破解这个矛盾的钥匙，就在 Decoder 的三层结构里。
 
+### Masked Self-Attention（掩码自注意力）
 
+所有**生成任务的本质**都在回答同一个问题：
 
-![image.png](/images/transformer-27.png)
+> 给定输入 $x$，输出序列 $y$ 的概率是多少？
 
+根据概率链式法则，$P(y \mid x)$ 可以分解为每个位置条件概率的连乘，这就是**自回归生成（Autoregressive Generation）**的数学基石：
 
+$$
+P(y \mid x) = \prod_{t=1}^{T} P(y_t \mid y_1, \dots, y_{t-1}, x)
+$$
 
-在 Transformer 的设计中，Encoder 负责将输入序列编码为上下文感知的隐状态表示；Decoder 负责一边观察着 Encoder 提供的上下文（Context），一边根据已经生成的token，推测下一个token。但这件事有一个矛盾：**训练时知道完整答案，推理时不知道**。模型必须在同一套结构下，既能在训练阶段并行处理整个目标序列（否则训练会慢到无法接受），又能在推理阶段严格保证"不能偷看未来"。解决这个问题的方式，就在Decoder的三层结构中。
+公式的含义非常直观——生成第 $t$ 个 token 时，必须依赖**已经生成的前 $t-1$ 个 token** 以及**源序列的全部信息 $x$**：
 
+- 生成第 1 个 token：依赖 Encoder 的输出 $x$；
+- 生成第 2 个 token：依赖 Encoder 的输出 $x$，以及第 1 个 token；
+- 生成第 3 个 token：依赖 Encoder 的输出 $x$，以及第 1、2 个 token；
+- 生成第 4 个 token：依赖 Encoder 的输出 $x$，以及第 1、2、3 个 token；
+- ……
 
+“自回归”的字面意思就是：**用自己过去的输出作为下一步的输入**。但这一机制在**推理阶段**和**训练阶段**的执行方式截然不同。
 
-### Self-Attention
+#### 推理阶段：串行逐步生成
 
-所有**生成任务的本质**就是在回答：
+在**推理阶段**，第 $t$ 个词必须依赖第 $t-1$ 个词的生成结果，这种因果依赖在时间轴上是**严格串行、不可并行**的：
 
-> 给定输入 x，输出 y 的概率是多少？
+- 已知 `"AI is helpful,"` → 预测 `"I"`
+- 已知 `"AI is helpful, I"` → 预测 `"love"`
+- 已知 `"AI is helpful, I love"` → 预测 `"AI"`
+- 已知 `"AI is helpful, I love AI"` → 预测 `[EOS]`
 
-根据链式法则，P(y|x) 可以分解为各位置条件概率的连乘，这就是自回归生成的数学基础。在Transformer中是这么表示的：
+不知道第 1 个词是什么，就无从预测第 2 个词。
 
+#### 训练阶段：Teacher Forcing + Masked Self-Attention 并行计算
 
-![image.png](/images/transformer-26.png)
+在**训练阶段**，模型借助 **Teacher Forcing** 与 **Masked Self-Attention** 实现了**全序列并行训练**。假设训练样本为：
 
+- 源句：`AI is helpful`
+- 目标句：`I love AI`
 
+模型需要学习 4 步预测映射：
+- 看到 `[BOS]` → 输出 `"I"`
+- 看到 `[BOS] I` → 输出 `"love"`
+- 看到 `[BOS] I love` → 输出 `"AI"`
+- 看到 `[BOS] I love AI` → 输出 `[EOS]`
 
-含义为：生成第t个token，需要依赖----已经生成的**前t-1个token**， 以及源序列的全部信息**x**
+> 注：`[BOS]` 是 *Beginning of Sequence*（序列起始标记）的缩写，`[EOS]` 是 *End of Sequence*（序列结束标记）的缩写。
 
-也就说，在decoder中，生成第1个token，需要依赖encoders的输出x
-
-​					  生成第2个token，需要依赖encoders的输出x， 以及第1个token
-
-​					  生成第3个token，需要依赖encoders的输出x， 以及第1个和第2个token		
-
-​			  		生成第4个token，需要依赖encoders的输出x， 以及第1个和第2个和第3个token
-
-​					   ........
-
-
-
-这也就是decoder中的一个核心：**自回归生成(Autoregressive)**。 "自回归"的字面意思是: **用自己过去的输出作为下一步的输入**。但在训练阶段和推理阶段，自回归的输入会有所不同。
-
-在**推理阶段**，第 t 个词必须依赖第 t-1 个词的结果，这种逻辑依赖在时间轴上是**线性不可并行**的。比如：
-
-> 已知: "AI is helpful,"  →  预测: "I" 
->
-> 已知: "AI is helpful, I"  →  预测: "love" 
->
-> 已知: "AI is helpful, I love"  →  预测: "AI"
->
-> 已知: "AI is helpful, I love AI"  →  预测: [EOS]
-
-你不知道第1个词是什么，就没法预测第2个词
-
- 
-
-在**训练阶段**，是通过 Teacher Forcing 和 Masked self-attention 进行**并行运算**。这是怎么实现的呢？
-
-假设训练样本还是：
-
-> 源句：AI is helpful
->
-> 目标句：I love AI
-
-模型需要学的是：
-
-- 看到 *[BOS]*, 应该输出"I"
-- 看到 *[BOS] I*, 应该输出"love"
-- 看到 *[BOS] I love*, 应该输出"AI"
-- 看到 *[BOS] I love AI*, 应该输出 [EOS]
-
-> 【BOS】 就是 Beginning of Sequence 的缩写.   [EOF] 是 End of Sequence 的缩写
-
-看起来似乎与推理阶段并无二样，都是根据已有的输入推测出下一个输出。但关键点就在于 **训练时已经知道答案了**。**Teacher forcing**的机制是模型根据源输入 *x*，推测出第一个输出，但是第二份输入并**不是**由 ***x* + 模型推测出的第一个输出** 组成的(与推理阶段不同)，而是由 ***x* + 答案中对应的第一个词** 组成的。所以在训练阶段，模型推测下一个词永远是基于正确答案的基础上。
-
-
+看起来似乎和推理差不多，但关键区别在于**训练时已经知道标准答案**。**Teacher Forcing** 的核心思想是：预测下一个词时，喂给模型的上一步输入**不是模型自己上一轮猜出来的词**，而是**真实答案里对应的那个词**。
 
 > [!WARNING]
+> **并行训练的代价：Exposure Bias（曝光偏移）**
 >
-> 由于推理时，每个位置的输入是**模型自己上一步的输出**，这也意味着一旦某一步出错，错误就会沿着序列传播放大。因为模型训练时的**输入分布**（ground truth token）和推理时的**输入分布**（模型自身预测的 token）之间存在 mismatch，所以输出会一错再错。也就会造成模型**一本正经地胡言乱语**情况的发生，这就是并行训练的代价：**Exposure Bias **(曝光偏移)
+> 推理时每一步的输入来自**模型自己上一步的预测**，一旦某一步猜错，错误会沿着序列滚雪球般放大。这是因为训练阶段的输入分布（真实标签 ground truth）与推理阶段的输入分布（模型自身预测）存在偏差（Mismatch），也是模型有时会“一本正经地胡言乱语”的重要诱因之一。
 
+那么训练时是不是“算完 $\hat{y}_1$ → 用真实答案 $Y_1$ 替换 $\hat{y}_1$ → 再算下一步”呢？**不是的**——那样依然是串行的。回到训练的本质：**训练时我们不需要拿前一步的预测去生成下一步，我们只需要算出每个位置的预测分布，和真实标签对比求 Loss。**既然标准答案已经在手里，这 4 个预测任务完全可以打包成一个矩阵 `[[BOS], I, love, AI]` **一次前向传播并行算完**：
 
+- 任务 1 输入：`[BOS]`
+- 任务 2 输入：`[BOS] I`
+- 任务 3 输入：`[BOS] I love`
+- 任务 4 输入：`[BOS] I love AI`
 
-那么这是否意味着训练阶段的机制是，已知 *x* ，得出推测的 y<sub>1</sub>，然后用答案里的 *Y<sub>1</sub>* 替代 *y~<sub>1</sub>*，接着进行下一步推测呢？ 不是的，因为这样就串行了，训练效率会大打折扣。实际上，思考下训练的目的，**我们不关心模型的预测结果是什么，我们只关心它的损失函数**。而损失函数就是预测值和实际值之间的差别，现在我们已经有了实际值，只需要得到在对应位置的预测值就能计算损失函数。因此整个过程完全可以是并行计算的。
+新问题随之而来：整个序列一次性送进去，位置 3（`"love"`）在做 Self-Attention 时岂不是会“偷看”到位置 4（`"AI"`）？如果不加限制，确实会泄题。于是便引入了 **Masked Self-Attention（因果掩码自注意力）**：
 
-在当前训练样本中，根据模型需要学的，可以分为4个预测任务：
+| 当前位置 \ 可见位置 | `[BOS]` | `I` | `love` | `AI` | 说明 |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| **`[BOS]`** | ✓ | ✗ | ✗ | ✗ | 只能看自己 |
+| **`I`** | ✓ | ✓ | ✗ | ✗ | 能看 `[BOS]` 和自己 |
+| **`love`** | ✓ | ✓ | ✓ | ✗ | 能看前两个位置和自己 |
+| **`AI`** | ✓ | ✓ | ✓ | ✓ | 能看所有历史位置 |
 
-> 任务1的输入: [BOS] 
->
-> 任务2的输入: [BOS] I 
->
-> 任务3的输入: [BOS] I love 
->
-> 任务4的输入: [BOS] I love AI
+实现手段极其优雅：**在 `Softmax` 之前，把上三角（✗ 位置）的 Attention Score 加上 $-\infty$**。经过 `Softmax` 后，这些位置的权重严格变为 `0`，在加权聚合 $V$ 时贡献为零——等效于“未来位置在计算时完全不可见”。
 
-四个任务是并行计算的，每个任务只管根据自己已有的输入推测出输出即可。就能得到一一对应的 预测-实际 对。在实际的实现中，会把这四个任务打包成矩阵: **[[BOS], I, love, AI]** 进行attention计算
+### Cross-Attention（交叉注意力）
 
-那么问题又来了，整个矩阵一起输入，位置3("love")在做attention的时候，会不会偷看到位置4("AI")的值呢？ 如果不加任何限制的话，当然会看到。这也就引入了另一个核心的机制: **Masked self-attention**, 这也是并行的关键
+理解了 Masked Self-Attention，接着看 Decoder 最具特色的连接层：**Cross-Attention**（也称 **Encoder-Decoder Attention**）。回看图 22 的 Decoder 架构，可以看到来自 Encoder 的输出矩阵 $Z$ 直接连入了 Cross-Attention 层。
 
-> Attention Score 矩阵（4×4）：
->
-> ​		[BOS]     I        love      AI
->
-> [BOS]      [  ✓         ✗         ✗          ✗  ]   ← 只能看自己
-> I      	 [  ✓         ✓        ✗          ✗  ]   ← 能看[BOS]和自己
-> love         [  ✓         ✓        ✓         ✗  ]   ← 能看前两个和自己
-> AI   	  [  ✓         ✓        ✓        ✓  ]   ← 能看所有
+你可能会产生一个疑问：*为什么 Encoder 的输出 $Z$ 流向 Cross-Attention，而不是先给 Decoder 的 Self-Attention？推理刚启动时，Decoder 的 Self-Attention 岂不是什么输入都没有？*
 
-还记得做self-attention时有一个步骤是做 **Softmax** 吗，**将✗位置的 attention score 设为 -∞，使其经过 Softmax 后权重为 0，从而在加权求和 V 时，该位置对当前 token 的输出贡献为零——等效于该位置在计算时不可见。**
+我们同样分**推理阶段**和**训练阶段**拆解清楚。
 
+#### 推理阶段：从人工起始符 `[BOS]` 启动
 
+推理开始时，Decoder 的 Self-Attention **并不是没有输入**，而是会喂入一个人工给定的起始标记 `[BOS]`。推理第一步的完整数据流如下：
 
-
-
-### Cross attention
-
-我们已经了解了decoder的基础层：Masked self-attention。 接下来进入到连接层: Cross attention, 也叫做 **Encoder-Decoder Attention**, 这是decoder最独特的地方。回看decoder整体的架构，可以看到在Encoder-Decoder Attention层，有一个箭头指向它，这个箭头来自Encoder层的输出 **矩阵Z**。为什么Encoder的输出流向Encoder-Decoder Attention呢，为什么不是decoder self-attention？据前文可知，有源输入x，才能推测出第一个词，然后才能推出第二个词吗，现在decoder self-attention什么输入也没有，之前提到的Teacher Forcing + Masked self-attention机制难道没用了吗？
-
-为了解答这个疑惑，我们同样从训练阶段和推理阶段解析。
-
-在**推理阶段**，decoder self-attention**并不是没有任何输入**，推理开始时, decoder 有一个**人工给定的起始特殊 token**: [BOS] 。然后推理第一步的完整流程就开始了：
-
-**输入 [BOS]**  
-
----->    **Embedding + Positional Embedding** 
-
----->    **Masked self-attention** 
-
----->    **得到一个隐状态矩阵h** 
-
- ---->    **Q = h * W<sup>Q</sup>**（此处 WQ 是 Cross-Attention 层独立的可训练参数，与 Masked Self-Attention 层的 WQ 不共享）  
-
----->    **Cross-attention (与Encoder的K，V结合)** 
-
----->    **预测出第一个词**
-
-
+1. 输入起始 token：`[BOS]`
+2. 经过 `Embedding + Positional Encoding`
+3. 经过 `Masked Self-Attention` 得到隐状态矩阵 $h$
+4. 线性投影得到查询矩阵 $Q = h W^Q$（注：此处的 $W^Q$ 是 Cross-Attention 层独立的可训练参数，与 Masked Self-Attention 层的 $W^Q$ 不共享）
+5. 进入 `Cross-Attention`，与 Encoder 输出 $Z$ 投影出的 $K$、$V$ 交互
+6. 经过 `FFN → Linear → Softmax`，预测出第一个词
 
 > [!TIP]
->
-> - 和encoder层一样，decoder也有Embedding + Positional Embedding
->
-> - decoder的W<sup>Q</sup>和encoder的W<sup>Q</sup>, W<sup>K</sup>, W<sup>V</sup>一样，一开始也是随机生成的复合特定分布的参数矩阵，而后经过训练的矩阵
->
-> - encoder层的输出是一个矩阵Z，因此这里的与encoder的K，V结合实际说的是decoder 拿到 Z 之后，得到 K 和 V。**Z 在整个解码过程中保持不变，对应的 K 和 V 也只需计算一次，与 Decoder Self-Attention 中随序列增长而扩展的 KV Cache 性质不同**
->
->   K = Z * W<sup>K</sup>       ← Z 乘以一个可训练的投影矩阵
->
->   V = Z * W<sup>V</sup>       ← Z 乘以一个可训练的投影矩阵
->
->   W<sup>K</sup> 和 W<sup>V</sup>是 Cross-Attention 层自己的参数，不是 Encoder 里的。
->
->   因此**K 和 V 不是"保存"在 Encoder 里的，而是每次推理时从 Z 临时投影出来的。**
+> 关于 Cross-Attention 中 $Q, K, V$ 的几个关键细节：
+> - 与 Encoder 一样，Decoder 也有自己的 `Embedding + Positional Encoding`。
+> - Cross-Attention 的 $W^Q, W^K, W^V$ 同样从随机初始化开始，通过训练学习。
+> - Encoder 输出的是隐状态矩阵 $Z$，Cross-Attention 拿到 $Z$ 后通过自己的投影矩阵算出 $K$ 和 $V$：
+>   $$K = Z W^K, \qquad V = Z W^V$$
+>   **$K$ 和 $V$ 并不是“预先存”在 Encoder 里的，而是由 Cross-Attention 层从 $Z$ 投影得到的。**由于 $Z$ 在整个解码过程中保持不变，这组 Cross-Attention 的 $K, V$ 只需在解码开始时计算一次即可复用（这与 Decoder Self-Attention 中随序列增长而不断追加的 KV Cache 性质不同）。
 
+#### 训练阶段：Shifted Right（整体右移）
 
+训练阶段，Decoder 的 Self-Attention 更不是空的——它直接从数据集中拿到完整答案，做一个 **Shifted Right（整体右移一位）** 构造输入与目标：
 
-在**训练阶段**，decoder self-attention更加不是没有任何输入，相反，训练时，`[BOS] I love AI` 这个序列是**数据集里直接拿来的**,也就是说self-attention此时拥有完整答案。具体操作是 **Shifted Right**：
-
-```
-原始目标序列：    I      love    AI    [EOS]
-Decoder 输入： [BOS]     I     love    AI      ← 整体右移一位
-Decoder 目标：   I      love    AI    [EOS]    ← 每个位置预测下一个词
+```text
+原始目标序列:    I       love     AI     [EOS]
+Decoder 输入:  [BOS]      I      love     AI      ← 整体右移一位
+Decoder 目标:    I       love     AI     [EOS]    ← 每个位置预测下一个词
 ```
 
-这里预测下一个词就回到了上面所讲的Masked self-attention了。在训练阶段，self-attention需要和cross attention串行结合去推测出下一个词，然后与实际值比较，反向传播，更新所有参数，以此降低损失函数，而这整个过程是并行的。
+随后，四个位置在同一轮前向传播中并行完成“Masked Self-Attention → Cross-Attention → FFN → 预测与计算 Loss”：
 
-> Decoder 侧（**四个位置同时并行**）：   
->
-> 输入：[BOS]  I    love    AI          
->
-> ​		↓      ↓       ↓      ↓  
->
-> ​	   Masked Self-Attention (整合各自能看到的前缀上下文）          
->
-> ​			↓  
->
-> ​	   隐状态 h → Q         
->
->  ​		        ↓  
->
-> ​	   Cross-Attention（与 Z 的 K、V 结合）  
->
-> ​	（从源序列里提取对应内容）         
->
->  ​			↓  
->
-> ​		    FFN         
->
->  ​			↓  
->
-> 预测：  I    love   AI  [EOS]
+```text
+Decoder 侧（四个位置同时并行）:
 
+输入:     [BOS]      I       love      AI
+            │        │        │        │
+            ▼        ▼        ▼        ▼
+       Masked Self-Attention（整合各自可见的前缀上下文）
+                         │
+                         ▼
+                   隐状态 h → Q
+                         │
+                         ▼
+       Cross-Attention（与 Encoder 输出 Z 投影出的 K、V 交互）
+               （从源序列中检索并提取对应信息）
+                         │
+                         ▼
+                        FFN
+                         │
+                         ▼
+预测:       I       love      AI     [EOS]
+```
 
+由此也就能一眼看穿 **Cross-Attention 与 Self-Attention 的本质差异**：在 Self-Attention 中，$Q$、$K$、$V$ 三者同源；而在 Cross-Attention 中，它们实现了“跨界握手”——拿着目标侧的问题 $Q$，去源句的索引 $K$ 中检索最相关的位置，再按相关度加权提取源句信息 $V$。
 
-明白了这点，我们也明白了Q / K / V 的来源。这是 Cross-Attention 与 Self-Attention 最本质的区别。在 Self-Attention 中，Q、K、V 三者同源；但在 Cross-Attention 中，它们实现了“跨界握手”。这也就是Cross-Attention 做的事：拿着 Q 这个问题，去 K 里检索哪些位置最相关，然后按相关程度加权提取 V。
+### Feed-Forward Network（Decoder 侧前馈网络）
 
+Decoder 层的 FFN 与 Encoder 层的 FFN 在**计算结构上完全相同**，都是两个线性层夹一个非线性激活函数：
 
+$$
+\text{FFN}(x) = \max(0,\; xW_1 + b_1)W_2 + b_2
+$$
 
+但两者接收的**信息性质截然不同**：
+- **Encoder FFN 的输入**：仅包含源输入序列的自注意力特征；
+- **Decoder FFN 的输入**：包含目标已生成序列的特征，且已通过 Cross-Attention 深度融合了源序列的上下文信息。
 
+权重是输入分布与优化目标共同作用的结果：输入分布不同 → 梯度方向不同 → 收敛点不同。结构相同只意味着计算图一致，并不代表学到的权重相同——因此两者在训练后会学到完全不同的参数。
 
-### Feed-Forward Network
+### Linear & Softmax（词表投影与概率分布）
 
-Decoder层的FFN与Encoder层的FFN在**结构上完全相同**，都是包含 <u>两个线性层</u> 和一个*非线性激活函数*
+这是 Decoder 的最后两步，负责**把 FFN 输出的高维隐状态转换成词表上的概率分布**。没有这两层，模型将永远停留在抽象向量空间，无法吐出具体的词。
 
+**Linear** 层将 Decoder 最后一个 Block 输出的隐藏状态矩阵 $h$ 投射到全局词表空间：
 
-![image.png](/images/transformer-25.png)
+$$
+\text{logits} = h W_{\text{vocab}} + b
+$$
 
-但输入的**信息性质本质上不同**：
+- $h$ 形状：`[seq_len, d_model]`
+- $W_{\text{vocab}}$ 形状：`[d_model, vocab_size]`
+- `logits` 形状：`[seq_len, vocab_size]`
+- $b$：可训练偏置向量（部分现代模型会省略）
 
-**Encoder FFN 的输入**：仅包含源输入序列的自注意力特征。
+词表有多大，输出就有多少维。每个维度对应词表中的一个 token，该数值称为 **logit**，代表模型认为“下一个词是它”的**原始置信度得分**，得分越高可能性越大。
 
-**Decoder FFN 的输入**：包含目标输出已生成序列的特征，且这些特征已经通过 Cross-Attention 层深度融合了源输入的信息。
-
-FFN 的权重是输入分布的函数。输入分布不同 → 梯度方向不同 → 收敛点不同。结构相同只意味着计算图相同，不意味着学到的特征相同
-
-因此，两者在训练过程中学习到的权重完全不同
-
-
-
-
-
-### Linear & Softmax
-
-这是 Decoder 的最后两步，**把 FFN 输出的向量转换成词汇表上的概率分布**。没有这两个层，模型将只能停留在数学抽象层面，无法输出具体单词。
-
-**Linear** 层负责将来自 Decoder 最后一个 Block 输出的隐藏状态矩阵 $h$ 投射到全局词表空间：
-
-**logits = h * Wvocab + b**
-
-- h shape: [seq_len, d_model]
-- W~vocab~  shape: [d_model, vocab_size] 
-- logits shape: [seq_len, vocab_size] 
-- b ：可训练的偏置向量
-
-词汇表有多大，输出就有多少维。每一个维度对应词汇表里的一个 token，数值叫做 **logit**。代表了模型认为“下一个词是该单词”的**原始信心得分**。得分越高，可能性越大。
-
-由于logit是原始得分，范围在(-\infty, +\infty) ，不能直接用。因此需要 **Softmax** 把它转换成概率分布，这样就会产生一个长度为 vocab\_size  的概率向量，每一个位置代表选择该单词的概率。
-
-
+由于 logit 的取值范围在 $(-\infty, +\infty)$，不能直接当概率使用，因此最后需要通过 **Softmax** 将其归一化为长度为 `vocab_size` 的概率分布向量，每个位置即代表选择对应词的概率。
 
 > [!NOTE]
+> **权重共享（Weight Tying）**：细心的读者可能已经发现，Linear 层的投影矩阵 $W_{\text{vocab}}$ 与最开始的输入 Embedding 矩阵常常共享同一套参数：
+> - **Embedding 矩阵**：形状 `[vocab_size, d_model]`，负责 `token ID → 向量`；
+> - **Linear 矩阵**：形状 `[d_model, vocab_size]`，负责 `向量 → logits`。
 >
-> 细心的读者可能发现了， Linear 层的权重 W<sub>vocab</sub>  和输入 Embedding 矩阵共享同一套参数:
->
-> - Embedding 矩阵：  [vocab_size, d_model]      把 token id → 向量 
-> - Linear 矩阵：           [d_model, vocab_size]      把向量 → logits
->
-> 两者互为转置，**本质上是用同一个参数矩阵 E（shape [vocab_size, d_model]），在 Embedding 阶段直接用行查找，在 Linear 阶段用其转置做投影**，共享参数既减少了参数量，也让两端的语义空间保持一致
+> 两者互为转置，本质上是复用同一个参数矩阵 $E$（形状 `[vocab_size, d_model]`）——输入端按行查表，输出端用其转置 $E^T$ 做投影。共享参数既显著减少了参数量，也让输入与输出两端的语义空间保持几何对齐。
 
+到这里，整个 Transformer 从 Token 到生成的完整底层闭环就全部走通了。接下来通过 5 个高频工程问题，把理论与现代 LLM 实践串起来。
 
+## Q&A：深入思考与工程视角
 
-到这里为止，整个Transformer框架就走完了 🎉🎉🎉
+### Q1：什么是 KV Cache？它省掉了什么计算，又有什么代价？
 
+**核心逻辑是空间换时间**：自回归解码每一步只计算当前最新输入 token 的 $q, k, v$，历史 token 的 $K$ 和 $V$ 直接从显存缓存中读取。
 
+问题根源来自自回归生成的特性：生成第 $n+1$ 个 token 时，前 $n$ 个 token 的 $K$、$V$ 与上一步完全一致（在 Causal Mask 下历史 token 看不到新 token，其表示不会改变）。如果不缓存，每生成一个新词都要把前面所有历史 token 重新投影计算一遍，造成海量冗余。
 
-接下去以问答的形式完成最后一些思考
+**KV Cache 的做法**：每计算完第 $t$ 个 token，就将它的 $k_t, v_t$ 追加写入缓存。生成第 $n+1$ 个 token 时，只需计算新 token 的 $q_{n+1}, k_{n+1}, v_{n+1}$，将后两者写入缓存，再用 $q_{n+1}$ 与缓存中全部 $K$ 做点积、加权聚合全部 $V$。这样，单步解码的注意力计算复杂度就从整句重算的 $O(N^2)$ 降为 $O(N)$（$N$ 为当前序列长度）。
 
+> 注：这里的 $O(N)$ 是**单步**复杂度；若连续生成长度为 $M$ 的序列，总复杂度仍为 $O(M \cdot N + M^2)$。KV Cache 消除的是步与步之间的**重复计算**，而非 Self-Attention 本身的平方复杂度（后者需要 FlashAttention、稀疏/线性注意力等方法优化）。
 
+**代价是显存占用随上下文长度线性膨胀**，可按以下公式估算（假设标准 MHA，未启用 GQA/MQA）：
 
-# Q&A
+$$
+\text{KV Cache} = 2 \times N_{\text{layers}} \times d_{\text{model}} \times \text{seq\_len} \times \text{bytes\_per\_element}
+$$
 
-**Q： **
+例如在 FP16 精度（`2 bytes`）下，一个经典的 7B 模型（32 层、$d_{\text{model}} = 4096$）在 `2048` 上下文长度时，单条请求的 KV Cache 占用约为：
 
-**<u>什么是KV Cache ? 它为什么那么重要，它省掉了什么计算？又有什么副作用？</u>**
+$$
+2 \times 32 \times 4096 \times 2048 \times 2 \approx 1.07\text{ GB}
+$$
 
-**A**：  
+这就是典型的空间换时间——推理瓶颈也随之从 GPU 的**算力受限（Compute-bound）**转移到了**显存带宽受限（Memory-bandwidth-bound）**。
 
-**KV Cache 的核心逻辑是空间换时间，只计算当前最新输入的那个 Token 的 Q, K, V，而历史 Token 的 K 和 V 直接从内存中读取。**
+### Q2：为什么首字延迟（TTFT）通常比后续字延迟（TPOT）大得多？
 
-问题根源来自自回归生成的本质：生成第 n+1 个 token 时，前 n 个 token 的 K、V 与上一步完全相同，若不加缓存则需重新计算，造成大量冗余。
+因为 **KV Cache 只加速了 Decode 阶段，并没有加速 Prefill 阶段**。
 
-KV Cache 的做法是：每计算完第 t 个 token，就将其 k<sub>t</sub>，v<sub>t</sub>写入缓存。生成第 n+1 个 token 时，仅计算新 token 的  q<sub>n+1</sub>, k<sub>n+1</sub>, v<sub>n+1</sub>，将后两者追加入缓存，再用q<sub>n+1</sub>与缓存中全部 K 做点积，得到注意力权重，最后加权聚合全部 V。单步计算复杂度由重复 forward pass 降为 O(N)（N 为当前序列长度）。需要注意的是，这个 O(N) 是单步的复杂度；生成长度为 M 的序列，总复杂度仍为 O(M·N + M²)，KV Cache 消除的是冗余的重复计算，而非 Self-Attention 本身的平方复杂度——后者是独立问题，由 FlashAttention 等方法处理。
+- **Prefill（预填充阶段）**：用户输入完整 Prompt 后，模型必须对整个 Prompt 的所有 token 并行计算完整的 Self-Attention（$O(N^2)$ 复杂度），并将全部 $K, V$ 写入缓存。这一步无法跳过，决定了 **TTFT（Time To First Token，首字延迟）**。
+- **Decode（解码阶段）**：逐个生成后续 token，每步只计算单个新 token 的 $Q$ 并与缓存的 $K, V$ 交互（单步 $O(N)$ 复杂度）。这正是 KV Cache 发挥威力的地方，决定了 **TPOT（Time Per Output Token，单字生成延迟）**。
 
-代价则是KV Cache 随序列增长而迅速增大。其占用可由以下公式估算：
+### Q3：为什么 AI 会一个字一个字地输出（Streaming）？
 
-**KV Cache=2 × Nlayers × d_{model} × seq\_len × bytes per element**
+因为自回归模型底层本来就是**逐 token 生成**的。服务端既可以等所有 token 生成完毕后一次性返回，也可以每产出一个 token 就立刻推给前端。**Streaming（流式输出）是工程层的产品体验决策**，通常依托 **SSE（Server-Sent Events）** 或 **WebSocket** 等流式传输协议实现，让用户不必苦等整段回答生成完。
 
-例如 FP16 精度下，一个 7B 模型在 2048 上下文时，KV Cache 可能占用约 1GB 显存。
+### Q4：为什么输入越长，回复越慢？
 
-计算过程为：7B 模型一般是 32 层，d_model=4096，2048 token，FP16=2 bytes：
+主要由以下两个阶段的开销同时增长导致：
 
-2×32×4096×2048×2≈1.07GB
+- **Prefill 阶段**：输入长度为 $N$ 时，Self-Attention 计算量为 $O(N^2)$；$N$ 越大，预填充耗时越长，首字延迟（TTFT）越高。
+- **Decode 阶段**：每生成一个新 token，都需要从显存读取并点积缓存中全部 $N$ 个历史 $K$ 与 $V$，单步计算与显存访存量都是 $O(N)$；输入越长，每吐出一个字的速度也会越慢。
 
-这也就是空间换时间，瓶颈从 GPU 的计算能力转移到了**显存带宽**
+### Q5：现代 GPT 系列用的是什么架构？
 
+在当代大语言模型时代，GPT 系列及绝大多数主流 LLM 采用的是 **Decoder-only** 架构。它从设计上移除了独立的 Encoder 模块，因此也不存在 Cross-Attention 层；输入的 Prompt（原本属于 Encoder 的内容）与待生成的回答（原本属于 Decoder 的内容）被拼接在同一个 token 序列中，统一通过 **Causal Masked Self-Attention** 建模——Prompt 内部各位置按因果掩码建立上下文表示，生成部分只能 attend 到 Prompt 及已生成的内容。
 
-
-
-
-**Q：**
-
-<u>**为什么“首字延迟（Time To First Token）”通常比“后续字延迟（TPOT）”大得多？**</u>
-
-**A：**
-
-因为KV Cache只加速了decoding阶段，并没有加速prefill阶段。因此慢的主要原因是 Prefill 阶段需要对整个 prompt 的所有 token 并行计算完整的 Self-Attention（O(N²) 复杂度），并将所有 K、V 写入缓存；而 Decode 阶段每步只计算一个新 token 的 Q 并与缓存的 K、V 做点积（O(N) 复杂度）
-
-- Prefill：  用户输入 prompt，并行计算所有 token 的 KV → 存入 cache           这一步无法跳过，必须全量计算 
-- Decode：   逐个生成新 token，每步只算新 Q，KV 从 cache 取           这一步是 KV Cache 真正发挥作用的地方
-
-
-
-
-
-**Q：**
-
-<u>**为什么AI会一个字一个字地蹦(Streaming)？**</u>
-
-**A：**
-
-因为模型是逐token生成的，服务端可以逐 token 推送但是也可以等生成完成后一次性返回。Streaming 是**工程层决策**，服务端逐 token 推送依赖的是 SSE（Server-Sent Events）或 WebSocket 等流式传输协议
-
-
-
-
-
-**Q：**
-
-<u>**为什么输入越长回复越慢？**</u>
-
-**A：**
-
-主要由以下两个阶段造成：
-
-**Prefill 阶段**：输入长度为 N 时，Self-Attention 计算量为 O(N²)，N 越大，Prefill 越慢，TTFT 越长。
-
-**Decode 阶段**：每步生成新 token 时，需要与缓存中所有 N 个历史 K 做点积，单步复杂度为 O(N)，输入越长，每一步 Decode 也越慢。
-
-
-
-**Q：**
-
-<u>**现代GPT系列用的是什么架构？**</u>
-
-**A：**
-
-在当代 LLM时代，GPT 系列使用的是 **Decoder-only** 架构。Decoder-only 架构从设计上就不包含独立的 Encoder 模块，因此也不存在 Cross Attention 层；输入 prompt 和待生成序列被统一处理为同一个 token 序列，通过 Causal Masked Self-Attention 建模。即原本由 Encoder 提供的“源文信息”被直接合并到了同一个输入序列中。所谓“Encoder 的数据”，现在就在序列的 Prompt（提示词） 部分，输入的 Prompt（原本属于 Encoder 的内容）和模型即将生成的回答（原本属于 Decoder 的内容）被拼接成了一个长序列，prompt 部分可以互相 attend，生成部分只能 attend 到已生成的内容。
-
-Decoder-only 在训练目标、扩展性、和任务统一性三个维度上系统性地优于 Encoder-Decoder，因此成为了主流
+Decoder-only 架构在**训练目标统一性、Scaling Law 扩展性以及多任务通用性**三个维度上展现出显著优势，因此成为了当前大模型时代的主流选择。

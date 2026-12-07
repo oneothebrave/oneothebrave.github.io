@@ -35,7 +35,10 @@ module.exports = {
     ["link", { rel: "icon", type: "image/svg+xml", href: "/mark.svg" }],
     ["meta", { name: "theme-color", content: "#faf9f5" }],
   ],
-  markdown: { theme: { light: "github-dark", dark: "github-dark" } },
+  markdown: {
+    math: true,
+    theme: { light: "github-dark", dark: "github-dark" },
+  },
   themeConfig: {
     logo: { src: "/mark.svg", alt: "" },
     outline: { label: "本篇目录", level: [2, 3] },
