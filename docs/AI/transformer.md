@@ -60,13 +60,13 @@ Decoder 层同样包含 Self-Attention 和 FFNN，但与 Encoder 不同的是，
 
 ## Embedding：从文本到向量
 
-从概述部分的例子，我们了解到输入（*I am Batman*）会先流入 Encoder 层，经过一系列处理最终输出 *Je suis Batman*。问题是：Encoder 怎么会认识 “I am Batman” 这句话？如果我改成 “我是蝙蝠侠” / “Ik ben Batman” 等不同语言，它显然同样可以成功。为什么 Transformer 能“懂”这么多国家的语言呢？
+从概述部分的例子，我们了解到输入（*I am Batman*）会先流入 Encoder 层，经过一系列处理最终输出 *Je suis Batman*。问题是：Encoder 怎么会认识 “I am Batman” 这句话？只要配上对应语言的词表与训练数据，完全相同的 Transformer 架构换成中文（“我是蝙蝠侠”）或荷兰语（“Ik ben Batman”）同样可以工作。为什么同一套架构能“懂”这么多国家的语言呢？
 
 答案就是：**不，它不懂，它只知道数学运算。**
 
 在输入传入 Encoder 之前，必须先经过一个至关重要的操作：**Embedding**。
 
-在 PyTorch 等主流框架中，单条样本的输入矩阵 $X$ 形状为 `[seq_len, d_model]`，即每一行对应一个 token 的 embedding 向量，这样才能直接右乘权重矩阵 $W$。行向量就是一个 $1 \times n$ 的矩阵；通常我们用“几行几列”来描述矩阵的形状，比如 $3 \times 4$ 就是一个三行四列的矩阵。与 Transformer 打交道的，自始至终都是矩阵。
+在 PyTorch 等主流框架中，省略 batch 维度看单条样本时，输入矩阵 $X$ 的形状为 `[seq_len, d_model]`（实际前向计算通常传入带 batch 维度的 3D 张量 `[batch_size, seq_len, d_model]`），每一行对应一个 token 的 embedding 向量，从而能直接参与后续线性投影的矩阵乘法。行向量就是一个 $1 \times n$ 的矩阵；通常我们用“几行几列”来描述矩阵的形状，比如 $3 \times 4$ 就是一个三行四列的矩阵。与 Transformer 打交道的，自始至终都是矩阵。
 
 > [!NOTE]
 > 在研究 Transformer 的过程中，经常可以看到张量维度写作 `[batch_size, seq_len, d_model]`：
@@ -80,8 +80,8 @@ Decoder 层同样包含 Self-Attention 和 FFNN，但与 Encoder 不同的是，
 >   如果要真正让模型把它们当成两个独立样本并行处理，需要完全拆开组成一个 batch：`batch = ["AI is helpful", "I love AI"]`。此时 **`batch_size = 2`**，两句话完全独立，不共享 attention。
 >
 >   在实际工程与训练中，除了直接传入字符串数组外，常见的形成 batch 的方法还有：
->   1. **DataLoader + 动态 Padding / 分桶（Bucketing）**：由 `DataLoader` 每次从数据集中取出 `batch_size` 条样本，再通过 `collate_fn`（如 `DataCollatorWithPadding`）动态补齐（Pad）到当前 batch 内最长序列的长度，拼成 `[batch_size, max_len]` 的张量；如果先按相近长度分桶再组 batch，还能大幅减少 `[PAD]` 带来的无效计算。
->   2. **文本切块（Chunking / 固定长度切片）**：在预训练或处理长文档时，先将大量文本 tokenize 成一维 token ID 流（文档间用 `[EOS]` 隔开），再按固定窗口长度 `block_size`（如 `1024`、`2048`）切成 $N$ 段，直接堆叠成 `[N, block_size]` 的 batch（此时 `batch_size = N`），无需 padding，计算利用率高。
+>   1. **DataLoader + 动态 Padding / 分桶（Bucketing）**：由 `DataLoader` 每次从数据集中取出 `batch_size` 条样本，再通过 `collate_fn`（如 `DataCollatorWithPadding`）动态补齐（Pad）到当前 batch 内最长序列的长度，拼成 `[batch_size, max_len]` 的张量，并配套生成 **`attention_mask`** 屏蔽 `[PAD]` 位置，防止填充符干扰注意力计算；若先按相近长度分桶再组 batch，还能大幅减少无效计算。
+>   2. **文本切块（Chunking / 固定长度切片）**：在预训练或处理长文档时，先将大量文本 tokenize 成一维 token ID 流（文档间用 `[EOS]` 隔开），再按固定窗口长度 `block_size`（如 `1024`、`2048`）切成 $N$ 段，直接堆叠成 `[N, block_size]` 的 batch（此时 `batch_size = N`），无需 padding、计算利用率高；现代大模型预训练通常还会配合文档级掩码（Document Masking），避免跨 `[EOS]` 的无关文档互相 attend。
 >
 > - **`seq_len`**：每个序列的 **token 数**（矩阵有多少行）。
 > - **`d_model`**：每个 token 的**向量维度**，也叫隐藏状态维度（矩阵有多少列）。
@@ -120,7 +120,7 @@ $$
 <figcaption>图 7：词表将每个词元映射为一个唯一的整数 ID（此处仅为示意，实际词表规模因模型设计而异）</figcaption>
 </figure>
 
-几乎每个词都有了对应的 ID。为什么说“几乎”呢？因为英语单词有不同的时态变化或结尾带 `'s`，更何况人类隔三差五还会创造新词，显然不可能把所有词形都塞进词表。在 Tokenization 阶段，Tokenizer 会把这类词拆分成更细的子词（Subword），分别查找 ID 再组合起来。比如 “I am Batman's enemy”，其中 “Batman's” 会被拆成 `"Batman"` 和 `"'s"`，分别在词表中找到映射 ID，从而获得它的表示。
+几乎每个词都有了对应的 ID。为什么说“几乎”呢？因为英语单词有不同的时态变化或结尾带 `'s`，更何况人类隔三差五还会创造新词，显然不可能把所有词形都塞进词表。因此现代模型普遍采用**子词分词算法**（如 GPT / LLaMA 常用的 **Byte-level BPE**、BERT 使用的 **WordPiece**）：遇到罕见词或带词缀的词时，将其拆成更细的已知子词（Subword）。比如 “I am Batman's enemy”，其中 “Batman's” 会被拆成 `"Batman"` 和 `"'s"`——注意，它们**不会**在词表阶段重新合并成一个向量，而是作为**两个独立的 token** 各自查找 ID 与 Embedding，占据序列中的两个位置，再交由后续的 Self-Attention 理解它们的组合语义。借助字节级回退（Byte-level BPE），哪怕遇到全新生造词或生僻符号，模型也能无损编码，不再出现未登录词（`<unk>`）。
 
 也许你已经注意到了，用“单词”这个说法并不严谨——实际上它们被称作 **Token**。Token 可以是完整英文单词，也可以是子词片段（如 `"##le"`），甚至可以是 Emoji（如 “🍎”）。这也解释了为什么各大 AI 公司的 LLM API 定价都以 token 为单位（例如 `$4 / million tokens`）。
 
@@ -135,16 +135,21 @@ Transformer 不会直接对离散 ID 做数学运算，而是通过一个 **Embe
 <figcaption>图 8：Embedding 层根据 Token ID 查表，将离散索引转为连续向量矩阵</figcaption>
 </figure>
 
-一个 token 对应一个向量，多个 token 堆叠起来就组成了输入矩阵。上面描述的查表操作发生在 **Inference（推理）** 阶段，前提是在 **Training / Pre-training / Fine-tuning（训练）** 阶段已经把这张表训练好了。
+一个 token 对应一个向量，多个 token 堆叠起来就组成了输入矩阵。需要注意的是，**训练和推理两个阶段的前向传播都在执行同样的“按行查表”操作**（数学上等价于 one-hot 向量乘以 Embedding 矩阵），两者的核心区别在于参数是否更新：
 
-在训练阶段，Embedding 矩阵作为模型的可训练参数之一，通过反向传播和梯度下降最小化语言建模损失函数；训练完成后，参数冻结，推理时仅用于查表获取向量表示。
+- **训练阶段（Pre-training / Fine-tuning）**：前向查表之后，根据损失函数的反向传播梯度，通过优化器**稀疏更新本次被查到的对应行向量**；
+- **推理阶段（Inference）**：训练好的 Embedding 矩阵权重保持冻结，只执行前向查表，不再计算梯度或更新参数。
 
 > [!NOTE]
 > 最开始未经训练的 Embedding 矩阵是通过随机初始化得到的（如均匀分布、正态分布等），**不包含任何语义信息**，只是满足数值稳定性的随机值。
 
-然而，组成句子的 token 集合可能完全相同，顺序不同却会导致语义天差地别——比如 `["dog", "bites", "man"]` 和 `["man", "bites", "dog"]`。在 Transformer 中，Encoder 里的 Self-Attention 计算本身对输入顺序是**置换不敏感（Permutation Equivariant）**的：如果只用 token embedding，这两个句子会产生完全相同的注意力分布，模型根本分不清“狗咬人”还是“人咬狗”。
+然而，组成句子的 token 集合可能完全相同，顺序不同却会导致语义天差地别——比如 `["dog", "bites", "man"]` 和 `["man", "bites", "dog"]`。在 Transformer 中，Encoder 里不带因果掩码的 Self-Attention 对输入顺序是**置换等变（Permutation Equivariant）**的：如果把输入序列打乱重排，每个 token 算出的注意力权重集合与输出向量**数值完全不变**，只是输出矩阵的行跟着一起移动了位置。也就是说，如果没有位置信息，两句话里的 `"dog"`、`"bites"`、`"man"` 会得到一模一样的向量表示，模型根本分不清“狗咬人”还是“人咬狗”。
 
-因此，必须在构造输入表示时显式注入位置信息。原始论文的做法是使用 $\sin / \cos$ 函数生成 **Positional Encoding（PE，位置编码）**——**PE 与 token embedding 维度相同（均为 $d_{\text{model}}$），对应位置逐元素相加**，让后续的 Attention 计算同时利用语义信息与位置信息。现代大语言模型则普遍改用**旋转位置编码（RoPE）**。
+因此，必须显式引入位置信息。不同代际的 Transformer 采用了不同的演进方案：
+
+- **固定正余弦位置编码（Sinusoidal Positional Encoding，原始 Transformer）**：用不同频率的 $\sin / \cos$ 函数生成与 token embedding 同维度（$d_{\text{model}}$）的位置向量，再与词向量**逐元素相加**（原始论文在相加前还会先将 token embedding 乘以 $\sqrt{d_{\text{model}}}$，避免初始化较小的语义信号被位置编码淹没）。
+- **可学习位置嵌入（Learnable Positional Embedding，如 BERT、GPT-2）**：直接将位置编码做成可训练的参数表，同样在输入端与 token embedding 相加。
+- **旋转位置编码（RoPE，现代主流 LLM 如 LLaMA、Qwen、DeepSeek）**：注意，**RoPE 并不加在输入 Embedding 上**，而是在每一层 Attention 计算时，直接对投影后的 $Q$ 和 $K$ 向量按位置施加旋转变换，使点积天然携带相对位置信息，且具备更好的长上下文外推能力。
 
 <figure>
 
@@ -154,9 +159,11 @@ Transformer 不会直接对离散 ID 做数学运算，而是通过一个 **Embe
 </figure>
 
 > [!TIP]
-> **你可能会有疑问：Embedding（$E$）与 Positional Encoding（$PE$）相加后，会不会恰好等于另一个词的 $E$ 或 $E + PE$？**
+> **你可能会有疑问：把 Embedding（$E$）和 Positional Encoding（$PE$）直接相加，不会把“词义”和“位置”混成一团，甚至恰好撞上另一个词的向量吗？**
 >
-> 几乎不会。高维空间中可容纳的向量方向远超词表规模，embedding 向量之间的距离高度集中在一个较大的均值附近，两个向量相加后与第三个 token 向量重合的概率微乎其微。
+> 几乎不会，背后有两个高维几何与线性代数原因：
+> 1. **高维空间极度稀疏且近正交**：在 512 甚至 4096 维的连续空间中，词表里的几万个词向量只是极其稀疏的离散点，相加后恰好与其他词重合的概率几乎为零；更重要的是，高维空间中不同方向天然趋于**近似正交**，训练过程中模型会自发将“词义特征”和“位置特征”分布到近似正交的不同子空间中，后续的投影矩阵（$W^Q, W^K, W^V$）依然能把两者无损分离。
+> 2. **相加近似等价于拼接但更省参数**：如果把 $E$ 和 $PE$ 拼接后再乘以权重矩阵，数学上是 $[E;\; PE] \begin{bmatrix} W_E \\ W_{PE} \end{bmatrix} = E W_E + PE W_{PE}$。当隐藏维度 $d_{\text{model}}$ 足够大时，直接相加就能达到相近的表达效果，同时省去了翻倍的通道维度与参数开销。
 
 ## Encoder：编码器核心机制
 
