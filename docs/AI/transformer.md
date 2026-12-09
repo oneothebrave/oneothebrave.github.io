@@ -645,30 +645,32 @@ $$
 
 问题根源来自自回归生成的特性：生成第 $n+1$ 个 token 时，前 $n$ 个 token 的 $K$、$V$ 与上一步完全一致（在 Causal Mask 下历史 token 看不到新 token，其表示不会改变）。如果不缓存，每生成一个新词都要把前面所有历史 token 重新投影计算一遍，造成海量冗余。
 
-**KV Cache 的做法**：每计算完第 $t$ 个 token，就将它的 $k_t, v_t$ 追加写入缓存。生成第 $n+1$ 个 token 时，只需计算新 token 的 $q_{n+1}, k_{n+1}, v_{n+1}$，将后两者写入缓存，再用 $q_{n+1}$ 与缓存中全部 $K$ 做点积、加权聚合全部 $V$。这样，单步解码的注意力计算复杂度就从整句重算的 $O(N^2)$ 降为 $O(N)$（$N$ 为当前序列长度）。
+**KV Cache 的做法**：每计算完第 $t$ 个 token，就将它的 $k_t, v_t$ 追加写入缓存。生成第 $n+1$ 个 token 时，只需对**这 1 个新 token** 执行 $Q, K, V$ 投影与 FFN（不再重算前 $n$ 个历史 token），将新得到的 $k_{n+1}, v_{n+1}$ 追加入缓存，再用 $q_{n+1}$ 与缓存中全部 $K$ 做点积、加权聚合全部 $V$。这样，单步解码的注意力计算量就从整句重算的 $O(N^2)$ 降为 $O(N)$（$N$ 为当前序列总长度）。
 
-> 注：这里的 $O(N)$ 是**单步**复杂度；若连续生成长度为 $M$ 的序列，总复杂度仍为 $O(M \cdot N + M^2)$。KV Cache 消除的是步与步之间的**重复计算**，而非 Self-Attention 本身的平方复杂度（后者需要 FlashAttention、稀疏/线性注意力等方法优化）。
+> 注：这里的 $O(N)$ 是**单步**复杂度；设初始 Prompt 长度为 $N$，连续生成 $M$ 个 token 时，启用 KV Cache 后的总注意力计算量仍为 $O(N \cdot M + M^2)$（而不启用缓存则是接近立方级的 $O(M(N+M)^2)$）。KV Cache 消除的是步与步之间的**重复计算**，而非 Self-Attention 本身的平方计算复杂度——后者需要**稀疏注意力（Sparse Attention）、线性注意力或状态空间模型**等架构改动来降低（注意：**FlashAttention** 仍保持精确的 $O(N^2)$ 计算量，它优化的是 $O(N)$ 显存占用与 HBM 读写 IO）。
 
-**代价是显存占用随上下文长度线性膨胀**，可按以下公式估算（假设标准 MHA，未启用 GQA/MQA）：
-
-$$
-\text{KV Cache} = 2 \times N_{\text{layers}} \times d_{\text{model}} \times \text{seq\_len} \times \text{bytes\_per\_element}
-$$
-
-例如在 FP16 精度（`2 bytes`）下，一个经典的 7B 模型（32 层、$d_{\text{model}} = 4096$）在 `2048` 上下文长度时，单条请求的 KV Cache 占用约为：
+**代价是显存占用随上下文长度和并发数线性膨胀**。在标准 MHA 下，KV Cache 的总显存占用可按以下公式估算：
 
 $$
-2 \times 32 \times 4096 \times 2048 \times 2 \approx 1.07\text{ GB}
+\text{KV Cache} = 2 \times \text{batch\_size} \times N_{\text{layers}} \times d_{\text{model}} \times \text{seq\_len} \times \text{bytes\_per\_element}
 $$
 
-这就是典型的空间换时间——推理瓶颈也随之从 GPU 的**算力受限（Compute-bound）**转移到了**显存带宽受限（Memory-bandwidth-bound）**。
+例如在 FP16 精度（`2 bytes`）下，一个经典的 7B 标准 MHA 模型（32 层、$d_{\text{model}} = 4096$）在 `2048` 上下文长度、`batch_size = 1` 时，单条请求的 KV Cache 占用为：
+
+$$
+2 \times 1 \times 32 \times 4096 \times 2048 \times 2 = 1\text{ GiB} \approx 1.07\text{ GB}
+$$
+
+（现代大模型普遍采用 **GQA** 减少 KV 头数，或如 DeepSeek 采用 **MLA** 将 KV 压缩至低秩潜空间，可将上述显存开销压缩数倍至十几倍。）
+
+这就是典型的空间换时间——在 Decode 阶段，每生成 1 个 token 都必须从显存完整搬运一次全量模型权重与全部历史 KV Cache，但只做单 token 的矩阵-向量乘法，推理瓶颈因此从 GPU 的**算力受限（Compute-bound）**转移到了**显存带宽受限（Memory-bandwidth-bound）**。
 
 ### Q2：为什么首字延迟（TTFT）通常比后续字延迟（TPOT）大得多？
 
-因为 **KV Cache 只加速了 Decode 阶段，并没有加速 Prefill 阶段**。
+因为 **Prefill 与 Decode 两个阶段的单步计算负载完全不在一个量级，且 KV Cache 主要加速的是 Decode 阶段**。
 
-- **Prefill（预填充阶段）**：用户输入完整 Prompt 后，模型必须对整个 Prompt 的所有 token 并行计算完整的 Self-Attention（$O(N^2)$ 复杂度），并将全部 $K, V$ 写入缓存。这一步无法跳过，决定了 **TTFT（Time To First Token，首字延迟）**。
-- **Decode（解码阶段）**：逐个生成后续 token，每步只计算单个新 token 的 $Q$ 并与缓存的 $K, V$ 交互（单步 $O(N)$ 复杂度）。这正是 KV Cache 发挥威力的地方，决定了 **TPOT（Time Per Output Token，单字生成延迟）**。
+- **Prefill（预填充阶段）**：用户输入完整 Prompt 后，模型必须一次性将全部 $N$ 个 Prompt token 送过所有层的投影、Self-Attention（$O(N^2)$ 复杂度）和 FFN，并将全部 $K, V$ 写入缓存。对首次出现的新 Prompt 而言这一步无法跳过（注：若多轮对话或不同请求共享相同前缀，现代推理引擎可通过 **Prefix Caching / Prompt Caching** 复用前缀 KV Cache 来加速），属于**算力受限**阶段，决定了 **TTFT（Time To First Token，首字延迟）**。
+- **Decode（解码阶段）**：逐个生成后续 token，每步只对 1 个新 token 计算 $q, k, v$ 与 FFN，并与缓存中的历史 $K, V$ 交互（单步注意力 $O(N)$ 复杂度）。这正是 KV Cache 发挥威力的地方，属于**显存带宽受限**阶段，决定了 **TPOT（Time Per Output Token，单字生成延迟）**。
 
 ### Q3：为什么 AI 会一个字一个字地输出（Streaming）？
 
@@ -679,7 +681,7 @@ $$
 主要由以下两个阶段的开销同时增长导致：
 
 - **Prefill 阶段**：输入长度为 $N$ 时，Self-Attention 计算量为 $O(N^2)$；$N$ 越大，预填充耗时越长，首字延迟（TTFT）越高。
-- **Decode 阶段**：每生成一个新 token，都需要从显存读取并点积缓存中全部 $N$ 个历史 $K$ 与 $V$，单步计算与显存访存量都是 $O(N)$；输入越长，每吐出一个字的速度也会越慢。
+- **Decode 阶段**：每生成一个新 token，都需要从显存读取全部历史 $K, V$，与 $K$ 做点积并对 $V$ 加权求和，单步计算与显存访存量都是 $O(N)$；输入越长，每吐出一个字的速度也会越慢。
 
 ### Q5：现代 GPT 系列用的是什么架构？
 
