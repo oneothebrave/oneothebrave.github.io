@@ -452,11 +452,11 @@ $$
 <figcaption>图 22：Decoder 堆叠层以及顶部的 Linear 与 Softmax 输出层</figcaption>
 </figure>
 
-在 Transformer 的分工中，Encoder 负责将输入序列编码为上下文感知的隐状态表示；Decoder 则一边参考 Encoder 提供的源句上下文，一边根据已经生成的 token 推测下一个 token。这里暗藏一个核心矛盾：**训练时我们知道完整答案，推理时却不知道。**模型必须在同一套架构下，既能在训练阶段并行处理整个目标序列（否则训练慢到不可接受），又能在推理阶段严格保证“不能偷看未来”。破解这个矛盾的钥匙，就在 Decoder 的三层结构里。
+在 Transformer 的分工中，Encoder 负责将输入序列编码为上下文感知的隐状态表示；Decoder 则一边参考 Encoder 提供的源句上下文，一边根据已经生成的 token 推测下一个 token。这里暗藏一个核心矛盾：**训练时我们知道完整答案，推理时却只能逐词生成。**为了避免训练慢到不可接受，模型必须在训练阶段把完整目标序列一次性并行输入，同时又严格禁止每个位置“偷看”后面的答案，从而与推理时的单向因果约束保持一致。破解这个矛盾的钥匙，就在 Decoder 的三层结构里。
 
 ### Masked Self-Attention（掩码自注意力）
 
-所有**生成任务的本质**都在回答同一个问题：
+所有**自回归生成任务**的本质都在回答同一个问题：
 
 > 给定输入 $x$，输出序列 $y$ 的概率是多少？
 
@@ -466,24 +466,24 @@ $$
 P(y \mid x) = \prod_{t=1}^{T} P(y_t \mid y_1, \dots, y_{t-1}, x)
 $$
 
-公式的含义非常直观——生成第 $t$ 个 token 时，必须依赖**已经生成的前 $t-1$ 个 token** 以及**源序列的全部信息 $x$**：
+公式的含义非常直观——生成第 $t$ 个 token 时，必须依赖**已经生成的前 $t-1$ 个 token** 以及**源序列 $x$ 经 Encoder 编码后的上下文表示 $Z$**：
 
-- 生成第 1 个 token：依赖 Encoder 的输出 $x$；
-- 生成第 2 个 token：依赖 Encoder 的输出 $x$，以及第 1 个 token；
-- 生成第 3 个 token：依赖 Encoder 的输出 $x$，以及第 1、2 个 token；
-- 生成第 4 个 token：依赖 Encoder 的输出 $x$，以及第 1、2、3 个 token；
+- 生成第 1 个 token：依赖 Encoder 输出 $Z$（以及起始符 `[BOS]`）；
+- 生成第 2 个 token：依赖 Encoder 输出 $Z$，以及第 1 个已生成 token；
+- 生成第 3 个 token：依赖 Encoder 输出 $Z$，以及第 1、2 个已生成 token；
+- 生成第 4 个 token：依赖 Encoder 输出 $Z$，以及第 1、2、3 个已生成 token；
 - ……
 
 “自回归”的字面意思就是：**用自己过去的输出作为下一步的输入**。但这一机制在**推理阶段**和**训练阶段**的执行方式截然不同。
 
 #### 推理阶段：串行逐步生成
 
-在**推理阶段**，第 $t$ 个词必须依赖第 $t-1$ 个词的生成结果，这种因果依赖在时间轴上是**严格串行、不可并行**的：
+在**标准自回归推理阶段**，第 $t$ 个词必须依赖第 $t-1$ 个词的生成结果，这种因果依赖在时间轴上是**串行逐步推进**的（现代推理引擎虽然发展出 Speculative Decoding 投机解码来缓解串行瓶颈，但底层目标分布仍严格遵循自回归依赖）。以源句 `AI is helpful`（固定由 Encoder 编码为 $Z$）为例，Decoder 侧的逐步输入与输出如下：
 
-- 已知 `"AI is helpful,"` → 预测 `"I"`
-- 已知 `"AI is helpful, I"` → 预测 `"love"`
-- 已知 `"AI is helpful, I love"` → 预测 `"AI"`
-- 已知 `"AI is helpful, I love AI"` → 预测 `[EOS]`
+- Decoder 输入 `[BOS]`（结合 $Z$）→ 预测 `"I"`
+- Decoder 输入 `[BOS] I`（结合 $Z$）→ 预测 `"love"`
+- Decoder 输入 `[BOS] I love`（结合 $Z$）→ 预测 `"AI"`
+- Decoder 输入 `[BOS] I love AI`（结合 $Z$）→ 预测 `[EOS]`
 
 不知道第 1 个词是什么，就无从预测第 2 个词。
 
@@ -505,11 +505,11 @@ $$
 看起来似乎和推理差不多，但关键区别在于**训练时已经知道标准答案**。**Teacher Forcing** 的核心思想是：预测下一个词时，喂给模型的上一步输入**不是模型自己上一轮猜出来的词**，而是**真实答案里对应的那个词**。
 
 > [!WARNING]
-> **并行训练的代价：Exposure Bias（曝光偏移）**
+> **Teacher Forcing 的代价：Exposure Bias（曝光偏移）**
 >
-> 推理时每一步的输入来自**模型自己上一步的预测**，一旦某一步猜错，错误会沿着序列滚雪球般放大。这是因为训练阶段的输入分布（真实标签 ground truth）与推理阶段的输入分布（模型自身预测）存在偏差（Mismatch），也是模型有时会“一本正经地胡言乱语”的重要诱因之一。
+> 推理时每一步的输入来自**模型自己上一步的预测**，一旦某一步出错，偏差会沿着序列滚雪球般累积放大。这是因为训练阶段的输入分布（真实标签 ground truth）与推理阶段的输入分布（模型自身预测）存在偏差（Mismatch）——只要采用 Teacher Forcing（哪怕是在串行训练的传统 RNN 中），这一问题就会存在，是长文本生成出现逻辑漂移或重复退化的重要原因之一。
 
-那么训练时是不是“算完 $\hat{y}_1$ → 用真实答案 $Y_1$ 替换 $\hat{y}_1$ → 再算下一步”呢？**不是的**——那样依然是串行的。回到训练的本质：**训练时我们不需要拿前一步的预测去生成下一步，我们只需要算出每个位置的预测分布，和真实标签对比求 Loss。**既然标准答案已经在手里，这 4 个预测任务完全可以打包成一个矩阵 `[[BOS], I, love, AI]` **一次前向传播并行算完**：
+那么训练时是不是“算完 $\hat{y}_1$ → 用真实答案 $Y_1$ 替换 $\hat{y}_1$ → 再算下一步”呢？**不是的**——那样依然是串行的。回到训练的本质：**训练时我们不需要拿前一步的预测去生成下一步，我们只需要算出每个位置的预测分布，和真实标签对比求 Loss。**既然标准答案已经在手里，这 4 个前缀预测任务无需拆成 4 条独立样本，而是直接组成**同一条长度为 4 的输入序列** `[BOS, I, love, AI]`（单条样本矩阵形状 `[4, d_model]`），在**一次前向传播中并行算完**：
 
 - 任务 1 输入：`[BOS]`
 - 任务 2 输入：`[BOS] I`
@@ -525,7 +525,7 @@ $$
 | **`love`** | ✓ | ✓ | ✓ | ✗ | 能看前两个位置和自己 |
 | **`AI`** | ✓ | ✓ | ✓ | ✓ | 能看所有历史位置 |
 
-实现手段极其优雅：**在 `Softmax` 之前，把上三角（✗ 位置）的 Attention Score 加上 $-\infty$**。经过 `Softmax` 后，这些位置的权重严格变为 `0`，在加权聚合 $V$ 时贡献为零——等效于“未来位置在计算时完全不可见”。
+实现手段极其优雅：**在完成 $QK^T / \sqrt{d_k}$ 缩放之后、`Softmax` 之前，把上三角（✗ 位置）的 Attention Score 加上 $-\infty$**（工程实现中常用极大负数掩码）。经过 `Softmax` 后，这些位置的权重严格变为 `0`，在加权聚合 $V$ 时贡献为零——等效于“未来位置在计算时完全不可见”。
 
 ### Cross-Attention（交叉注意力）
 
@@ -541,18 +541,19 @@ $$
 
 1. 输入起始 token：`[BOS]`
 2. 经过 `Embedding + Positional Encoding`
-3. 经过 `Masked Self-Attention` 得到隐状态矩阵 $h$
-4. 线性投影得到查询矩阵 $Q = h W^Q$（注：此处的 $W^Q$ 是 Cross-Attention 层独立的可训练参数，与 Masked Self-Attention 层的 $W^Q$ 不共享）
-5. 进入 `Cross-Attention`，与 Encoder 输出 $Z$ 投影出的 $K$、$V$ 交互
-6. 经过 `FFN → Linear → Softmax`，预测出第一个词
+3. 进入第 1 层 Decoder：先经 `Masked Self-Attention + Add & Norm` 得到隐状态 $h$
+4. 线性投影得到查询矩阵 $Q = h W^Q$（此处的 $W^Q$ 是 Cross-Attention 层独立的可训练参数，与 Masked Self-Attention 层的 $W^Q$ 不共享）
+5. 进入 `Cross-Attention + Add & Norm`，与 Encoder 最终输出 $Z$ 投影出的 $K$、$V$ 交互
+6. 经过 `FFN + Add & Norm`，输出传给下一层 Decoder，如此**重复 $N$ 层**
+7. 取**最后一层 Decoder** 输出的隐状态，送入 `Linear → Softmax` 并按解码策略选出第一个词
 
 > [!TIP]
 > 关于 Cross-Attention 中 $Q, K, V$ 的几个关键细节：
-> - 与 Encoder 一样，Decoder 也有自己的 `Embedding + Positional Encoding`。
-> - Cross-Attention 的 $W^Q, W^K, W^V$ 同样从随机初始化开始，通过训练学习。
-> - Encoder 输出的是隐状态矩阵 $Z$，Cross-Attention 拿到 $Z$ 后通过自己的投影矩阵算出 $K$ 和 $V$：
->   $$K = Z W^K, \qquad V = Z W^V$$
->   **$K$ 和 $V$ 并不是“预先存”在 Encoder 里的，而是由 Cross-Attention 层从 $Z$ 投影得到的。**由于 $Z$ 在整个解码过程中保持不变，这组 Cross-Attention 的 $K, V$ 只需在解码开始时计算一次即可复用（这与 Decoder Self-Attention 中随序列增长而不断追加的 KV Cache 性质不同）。
+> - Decoder 同样在输入端进行 `Embedding + Positional Encoding`（在共享词表的翻译任务中，通常与 Encoder 共享同一张 Embedding 表；词表不共享时则各自独立）。
+> - **每一层 Decoder** 的 Cross-Attention 都有自己独立的可训练投影矩阵 $W_l^Q, W_l^K, W_l^V$（从随机初始化训练而来）。
+> - Encoder 顶层输出的隐状态矩阵 $Z$ 会同时送入每一层 Decoder，第 $l$ 层 Cross-Attention 拿到 $Z$ 后算出该层专属的 $K_l$ 和 $V_l$：
+>   $$K_l = Z W_l^K, \qquad V_l = Z W_l^V$$
+>   **$K_l$ 和 $V_l$ 并不是“预先存”在 Encoder 里的，而是各层 Cross-Attention 独立从 $Z$ 投影得到的。**由于 $Z$ 在整个解码过程中保持不变，每一层 Cross-Attention 的 $(K_l, V_l)$ 只需在解码开始时计算一次即可缓存复用（这与 Decoder Self-Attention 中随生成长度不断追加的 KV Cache 性质不同）。
 
 #### 训练阶段：Shifted Right（整体右移）
 
@@ -602,7 +603,7 @@ $$
 - **Encoder FFN 的输入**：仅包含源输入序列的自注意力特征；
 - **Decoder FFN 的输入**：包含目标已生成序列的特征，且已通过 Cross-Attention 深度融合了源序列的上下文信息。
 
-权重是输入分布与优化目标共同作用的结果：输入分布不同 → 梯度方向不同 → 收敛点不同。结构相同只意味着计算图一致，并不代表学到的权重相同——因此两者在训练后会学到完全不同的参数。
+首先，Encoder 与 Decoder 的 FFN 本身就是各自独立声明、不共享权重的参数矩阵（实际上每一层 Transformer Block 的 FFN 参数都相互独立）；其次，由于两者的输入分布与优化梯度方向不同，收敛点自然截然不同——结构相同只意味着计算图一致，最终学到的参数完全不同。
 
 ### Linear & Softmax（词表投影与概率分布）
 
@@ -623,12 +624,16 @@ $$
 
 由于 logit 的取值范围在 $(-\infty, +\infty)$，不能直接当概率使用，因此最后需要通过 **Softmax** 将其归一化为长度为 `vocab_size` 的概率分布向量，每个位置即代表选择对应词的概率。
 
+需要注意，**`Softmax` 输出的仍是概率分布，而非单个具体的词**，训练与推理阶段对它的使用方式不同：
+- **训练阶段**：直接用全部 `seq_len` 个位置的 `logits`（结合数值稳定的 `log_softmax`）与真实目标 token 并行计算**交叉熵损失（Cross-Entropy Loss）**并反向传播，不需要采样选词；
+- **推理阶段**：只取最后一个位置的概率分布，通过**解码策略（Decoding Strategy）**选出具体 token——例如**贪心搜索（Greedy Search，直接取概率最大项）**、**束搜索（Beam Search，经典翻译常用）**，或现代大模型常用的 **Temperature + Top-k / Top-p（核采样）**，再把选出的 token 追加回输入序列，循环直到输出 `[EOS]` 或达到最大长度。
+
 > [!NOTE]
-> **权重共享（Weight Tying）**：细心的读者可能已经发现，Linear 层的投影矩阵 $W_{\text{vocab}}$ 与最开始的输入 Embedding 矩阵常常共享同一套参数：
+> **权重共享（Weight Tying）**：在许多 Transformer 实现中，输出 Linear 层的投影矩阵 $W_{\text{vocab}}$ 会与 **Decoder 的输入 Embedding 矩阵**共享同一套参数（在原始论文共享词表的翻译场景下，Encoder Embedding、Decoder Embedding 与 Linear 层三者共享同一矩阵）：
 > - **Embedding 矩阵**：形状 `[vocab_size, d_model]`，负责 `token ID → 向量`；
 > - **Linear 矩阵**：形状 `[d_model, vocab_size]`，负责 `向量 → logits`。
 >
-> 两者互为转置，本质上是复用同一个参数矩阵 $E$（形状 `[vocab_size, d_model]`）——输入端按行查表，输出端用其转置 $E^T$ 做投影。共享参数既显著减少了参数量，也让输入与输出两端的语义空间保持几何对齐。
+> 两者互为转置，本质上是复用同一个参数矩阵 $E$（形状 `[vocab_size, d_model]`）——输入端按行查表，输出端用其转置 $E^T$ 做投影。共享参数既显著减少了参数量，也让输入与输出两端的语义空间保持几何对齐。不过在现代超大参数 LLM（如 LLaMA-3 70B、大尺寸 Qwen/DeepSeek）中，由于词表投影层相对总参数占比已经很小，为了释放输出层表达能力，往往会取消共享（`tie_word_embeddings = false`），而中小尺寸模型仍普遍保留这一设计。
 
 到这里，整个 Transformer 从 Token 到生成的完整底层闭环就全部走通了。接下来通过 5 个高频工程问题，把理论与现代 LLM 实践串起来。
 
