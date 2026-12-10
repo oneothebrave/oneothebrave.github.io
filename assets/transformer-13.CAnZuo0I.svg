@@ -1,0 +1,344 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 704" width="1120" height="704" role="img" aria-labelledby="title desc">
+  <title id="title">Self-Attention Q, K, V Linear Projection</title>
+  <desc id="desc">Input tokens I, am, Batman (each 1x4, stacked as X 3x4) independently multiply learnable weight matrices WQ, WK, WV (each 4x3) in parallel to produce query, key, and value vectors q1-q3, k1-k3, v1-v3 (each 1x3, stacked as Q, K, V 3x3).</desc>
+
+  <defs>
+    <style>
+      .font-sans { font-family: -apple-system, BlinkMacSystemFont, "Inter", "PingFang SC", "Segoe UI", sans-serif; }
+      .font-mono { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+      .font-math { font-family: Georgia, "Times New Roman", serif; font-style: italic; }
+      .title-text { font-size: 19px; font-weight: 600; fill: #1f2328; }
+      .subtitle-text { font-size: 13px; fill: #656d76; }
+      .token-word { font-size: 20px; font-weight: 600; fill: #1f2328; }
+      .vec-label { font-size: 18px; font-weight: 600; }
+      .dim-badge { font-size: 11.5px; font-weight: 500; }
+      .row-title { font-size: 15px; font-weight: 600; }
+      .row-sub { font-size: 12px; fill: #656d76; }
+      .formula-text { font-size: 12.5px; font-weight: 500; }
+      .summary-text { font-size: 13.5px; font-weight: 600; }
+      .summary-dim { font-size: 11.5px; font-weight: 500; }
+      .footer-note { font-size: 12.5px; fill: #57606a; }
+    </style>
+
+    <!-- Arrow markers -->
+    <marker id="arrow-q" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#8b62c4"/>
+    </marker>
+    <marker id="arrow-k" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#cf8230"/>
+    </marker>
+    <marker id="arrow-v" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#3a89be"/>
+    </marker>
+  </defs>
+
+  <!-- Crisp white canvas -->
+  <rect width="1120" height="704" rx="12" fill="#ffffff"/>
+
+  <!-- Header -->
+  <text x="40" y="42" class="font-sans title-text">Self-Attention Step 1: Linear Projection to Q, K, V</text>
+  <text x="1080" y="42" text-anchor="end" class="font-mono subtitle-text">d_model = 4   →   d_k = d_v = 3</text>
+  <line x1="40" y1="58" x2="1080" y2="58" stroke="#eae5dd" stroke-width="1"/>
+
+  <!-- ================= BACKGROUND ROW CARDS ================= -->
+  <rect x="40" y="74" width="1040" height="106" rx="10" fill="#faf8f5" stroke="#ece6dc" stroke-width="1"/>
+  <rect x="40" y="200" width="1040" height="104" rx="10" fill="#fbf8ff" stroke="#e8dcf8" stroke-width="1"/>
+  <rect x="40" y="318" width="1040" height="104" rx="10" fill="#fffaf3" stroke="#f5dfc0" stroke-width="1"/>
+  <rect x="40" y="436" width="1040" height="104" rx="10" fill="#f5fbff" stroke="#cce5f7" stroke-width="1"/>
+
+  <!-- ================= TOP SECTION: INPUT TOKENS ================= -->
+  <g transform="translate(64, 86)">
+    <text x="0" y="16" class="font-sans row-title" fill="#24415d">Input Matrix X</text>
+    <text x="118" y="16" class="font-mono dim-badge" fill="#656d76">(3 × 4)</text>
+
+    <!-- 3x4 grid representing [x1; x2; x3] -->
+    <g transform="translate(26, 26)">
+      <text x="-8" y="13" text-anchor="end" class="font-math" font-size="12" fill="#57606a">x<tspan dy="3" font-size="9" font-style="normal">1</tspan></text>
+      <text x="-8" y="31" text-anchor="end" class="font-math" font-size="12" fill="#57606a">x<tspan dy="3" font-size="9" font-style="normal">2</tspan></text>
+      <text x="-8" y="49" text-anchor="end" class="font-math" font-size="12" fill="#57606a">x<tspan dy="3" font-size="9" font-style="normal">3</tspan></text>
+
+      <!-- Row 1 (4 cells) -->
+      <rect x="0" y="0" width="24" height="18" fill="#dcebf8" stroke="#6c91b8" stroke-width="1"/>
+      <rect x="24" y="0" width="24" height="18" fill="#cee3f6" stroke="#6c91b8" stroke-width="1"/>
+      <rect x="48" y="0" width="24" height="18" fill="#e5f1fb" stroke="#6c91b8" stroke-width="1"/>
+      <rect x="72" y="0" width="24" height="18" fill="#d5e7f7" stroke="#6c91b8" stroke-width="1"/>
+      <!-- Row 2 (4 cells) -->
+      <rect x="0" y="18" width="24" height="18" fill="#cee3f6" stroke="#6c91b8" stroke-width="1"/>
+      <rect x="24" y="18" width="24" height="18" fill="#e5f1fb" stroke="#6c91b8" stroke-width="1"/>
+      <rect x="48" y="18" width="24" height="18" fill="#c3dcf3" stroke="#6c91b8" stroke-width="1"/>
+      <rect x="72" y="18" width="24" height="18" fill="#dcebf8" stroke="#6c91b8" stroke-width="1"/>
+      <!-- Row 3 (4 cells) -->
+      <rect x="0" y="36" width="24" height="18" fill="#e5f1fb" stroke="#6c91b8" stroke-width="1"/>
+      <rect x="24" y="36" width="24" height="18" fill="#c3dcf3" stroke="#6c91b8" stroke-width="1"/>
+      <rect x="48" y="36" width="24" height="18" fill="#dcebf8" stroke="#6c91b8" stroke-width="1"/>
+      <rect x="72" y="36" width="24" height="18" fill="#cee3f6" stroke="#6c91b8" stroke-width="1"/>
+    </g>
+    <text x="140" y="57" class="font-sans row-sub">3 tokens,</text>
+    <text x="140" y="73" class="font-sans row-sub">each 1 × 4</text>
+  </g>
+
+  <line x1="340" y1="88" x2="340" y2="166" stroke="#e4ded4" stroke-width="1" stroke-dasharray="4 4"/>
+
+  <!-- Token 1: I -> x1 (1x4), box 410..530 -->
+  <g>
+    <text x="470" y="106" text-anchor="middle" class="font-sans token-word">I</text>
+    <text x="398" y="143" text-anchor="end" class="font-math vec-label" fill="#24415d">x<tspan dy="4" font-size="13" font-style="normal">1</tspan></text>
+    <g transform="translate(410, 122)">
+      <rect x="0" y="0" width="30" height="28" rx="2" fill="#dcebf8" stroke="#6c91b8" stroke-width="1.2"/>
+      <rect x="30" y="0" width="30" height="28" fill="#cee3f6" stroke="#6c91b8" stroke-width="1.2"/>
+      <rect x="60" y="0" width="30" height="28" fill="#e5f1fb" stroke="#6c91b8" stroke-width="1.2"/>
+      <rect x="90" y="0" width="30" height="28" rx="2" fill="#d5e7f7" stroke="#6c91b8" stroke-width="1.2"/>
+    </g>
+    <text x="470" y="167" text-anchor="middle" class="font-mono dim-badge" fill="#6c7a89">1 × 4</text>
+  </g>
+
+  <!-- Token 2: am -> x2 (1x4), box 650..770 -->
+  <g>
+    <text x="710" y="106" text-anchor="middle" class="font-sans token-word">am</text>
+    <text x="638" y="143" text-anchor="end" class="font-math vec-label" fill="#24415d">x<tspan dy="4" font-size="13" font-style="normal">2</tspan></text>
+    <g transform="translate(650, 122)">
+      <rect x="0" y="0" width="30" height="28" rx="2" fill="#cee3f6" stroke="#6c91b8" stroke-width="1.2"/>
+      <rect x="30" y="0" width="30" height="28" fill="#e5f1fb" stroke="#6c91b8" stroke-width="1.2"/>
+      <rect x="60" y="0" width="30" height="28" fill="#c3dcf3" stroke="#6c91b8" stroke-width="1.2"/>
+      <rect x="90" y="0" width="30" height="28" rx="2" fill="#dcebf8" stroke="#6c91b8" stroke-width="1.2"/>
+    </g>
+    <text x="710" y="167" text-anchor="middle" class="font-mono dim-badge" fill="#6c7a89">1 × 4</text>
+  </g>
+
+  <!-- Token 3: Batman -> x3 (1x4), box 890..1010 -->
+  <g>
+    <text x="950" y="106" text-anchor="middle" class="font-sans token-word">Batman</text>
+    <text x="878" y="143" text-anchor="end" class="font-math vec-label" fill="#24415d">x<tspan dy="4" font-size="13" font-style="normal">3</tspan></text>
+    <g transform="translate(890, 122)">
+      <rect x="0" y="0" width="30" height="28" rx="2" fill="#e5f1fb" stroke="#6c91b8" stroke-width="1.2"/>
+      <rect x="30" y="0" width="30" height="28" fill="#c3dcf3" stroke="#6c91b8" stroke-width="1.2"/>
+      <rect x="60" y="0" width="30" height="28" fill="#dcebf8" stroke="#6c91b8" stroke-width="1.2"/>
+      <rect x="90" y="0" width="30" height="28" rx="2" fill="#cee3f6" stroke="#6c91b8" stroke-width="1.2"/>
+    </g>
+    <text x="950" y="167" text-anchor="middle" class="font-mono dim-badge" fill="#6c7a89">1 × 4</text>
+  </g>
+
+  <!-- ================= PARALLEL PROJECTION BUSES (each xi feeds qi, ki, vi independently) ================= -->
+  <!-- Bus 1 from x1 (right edge 530 -> trunk x=552 -> parallel taps left into 524) -->
+  <g>
+    <path d="M 530 136 L 552 136 L 552 490" fill="none" stroke="#8ea4ba" stroke-width="1.5" stroke-dasharray="4 3"/>
+    <circle cx="552" cy="254" r="3" fill="#8b62c4"/>
+    <circle cx="552" cy="372" r="3" fill="#cf8230"/>
+    <circle cx="552" cy="490" r="3" fill="#3a89be"/>
+    <line x1="552" y1="254" x2="524" y2="254" stroke="#8b62c4" stroke-width="1.5" marker-end="url(#arrow-q)"/>
+    <line x1="552" y1="372" x2="524" y2="372" stroke="#cf8230" stroke-width="1.5" marker-end="url(#arrow-k)"/>
+    <line x1="552" y1="490" x2="524" y2="490" stroke="#3a89be" stroke-width="1.5" marker-end="url(#arrow-v)"/>
+  </g>
+
+  <!-- Bus 2 from x2 (right edge 770 -> trunk x=792 -> parallel taps left into 764) -->
+  <g>
+    <path d="M 770 136 L 792 136 L 792 490" fill="none" stroke="#8ea4ba" stroke-width="1.5" stroke-dasharray="4 3"/>
+    <circle cx="792" cy="254" r="3" fill="#8b62c4"/>
+    <circle cx="792" cy="372" r="3" fill="#cf8230"/>
+    <circle cx="792" cy="490" r="3" fill="#3a89be"/>
+    <line x1="792" y1="254" x2="764" y2="254" stroke="#8b62c4" stroke-width="1.5" marker-end="url(#arrow-q)"/>
+    <line x1="792" y1="372" x2="764" y2="372" stroke="#cf8230" stroke-width="1.5" marker-end="url(#arrow-k)"/>
+    <line x1="792" y1="490" x2="764" y2="490" stroke="#3a89be" stroke-width="1.5" marker-end="url(#arrow-v)"/>
+  </g>
+
+  <!-- Bus 3 from x3 (right edge 1010 -> trunk x=1032 -> parallel taps left into 1004) -->
+  <g>
+    <path d="M 1010 136 L 1032 136 L 1032 490" fill="none" stroke="#8ea4ba" stroke-width="1.5" stroke-dasharray="4 3"/>
+    <circle cx="1032" cy="254" r="3" fill="#8b62c4"/>
+    <circle cx="1032" cy="372" r="3" fill="#cf8230"/>
+    <circle cx="1032" cy="490" r="3" fill="#3a89be"/>
+    <line x1="1032" y1="254" x2="1004" y2="254" stroke="#8b62c4" stroke-width="1.5" marker-end="url(#arrow-q)"/>
+    <line x1="1032" y1="372" x2="1004" y2="372" stroke="#cf8230" stroke-width="1.5" marker-end="url(#arrow-k)"/>
+    <line x1="1032" y1="490" x2="1004" y2="490" stroke="#3a89be" stroke-width="1.5" marker-end="url(#arrow-v)"/>
+  </g>
+
+  <!-- ================= ROW 1: QUERIES (W^Q -> q1, q2, q3) ================= -->
+  <g transform="translate(64, 216)">
+    <!-- 4 rows x 3 cols -->
+    <g>
+      <rect x="0" y="0" width="22" height="18" fill="#d9c0f7" stroke="#7c52b8" stroke-width="1.1"/>
+      <rect x="22" y="0" width="22" height="18" fill="#e7d6fa" stroke="#7c52b8" stroke-width="1.1"/>
+      <rect x="44" y="0" width="22" height="18" fill="#cba8f3" stroke="#7c52b8" stroke-width="1.1"/>
+      <rect x="0" y="18" width="22" height="18" fill="#e7d6fa" stroke="#7c52b8" stroke-width="1.1"/>
+      <rect x="22" y="18" width="22" height="18" fill="#cba8f3" stroke="#7c52b8" stroke-width="1.1"/>
+      <rect x="44" y="18" width="22" height="18" fill="#d9c0f7" stroke="#7c52b8" stroke-width="1.1"/>
+      <rect x="0" y="36" width="22" height="18" fill="#cba8f3" stroke="#7c52b8" stroke-width="1.1"/>
+      <rect x="22" y="36" width="22" height="18" fill="#d9c0f7" stroke="#7c52b8" stroke-width="1.1"/>
+      <rect x="44" y="36" width="22" height="18" fill="#e7d6fa" stroke="#7c52b8" stroke-width="1.1"/>
+      <rect x="0" y="54" width="22" height="18" fill="#d9c0f7" stroke="#7c52b8" stroke-width="1.1"/>
+      <rect x="22" y="54" width="22" height="18" fill="#e7d6fa" stroke="#7c52b8" stroke-width="1.1"/>
+      <rect x="44" y="54" width="22" height="18" fill="#cba8f3" stroke="#7c52b8" stroke-width="1.1"/>
+    </g>
+    <text x="82" y="19" class="font-math" font-size="19" font-weight="700" fill="#5a3299">W<tspan dy="-6" font-size="12" font-style="normal">Q</tspan></text>
+    <text x="118" y="18" class="font-mono dim-badge" fill="#7c52b8">(4 × 3)</text>
+    <text x="82" y="40" class="font-sans row-sub">Query Weight Matrix</text>
+    <rect x="82" y="49" width="118" height="23" rx="5" fill="#f1e7fd" stroke="#d5bef5" stroke-width="1"/>
+    <text x="141" y="65" text-anchor="middle" class="font-mono formula-text" fill="#5a3299">qᵢ = xᵢ · W<tspan dy="-4" font-size="9.5">Q</tspan></text>
+  </g>
+
+  <line x1="292" y1="254" x2="365" y2="254" stroke="#8b62c4" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#arrow-q)"/>
+
+  <!-- Outputs q1, q2, q3 (EXACTLY 1x3) -->
+  <g>
+    <text x="410" y="261" text-anchor="end" class="font-math vec-label" fill="#5a3299">q<tspan dy="4" font-size="13" font-style="normal">1</tspan></text>
+    <g transform="translate(422, 240)">
+      <rect x="0" y="0" width="32" height="28" rx="2" fill="#d9c0f7" stroke="#7c52b8" stroke-width="1.3"/>
+      <rect x="32" y="0" width="32" height="28" fill="#cba8f3" stroke="#7c52b8" stroke-width="1.3"/>
+      <rect x="64" y="0" width="32" height="28" rx="2" fill="#e7d6fa" stroke="#7c52b8" stroke-width="1.3"/>
+    </g>
+    <text x="470" y="285" text-anchor="middle" class="font-mono dim-badge" fill="#7c52b8">1 × 3</text>
+  </g>
+  <g>
+    <text x="650" y="261" text-anchor="end" class="font-math vec-label" fill="#5a3299">q<tspan dy="4" font-size="13" font-style="normal">2</tspan></text>
+    <g transform="translate(662, 240)">
+      <rect x="0" y="0" width="32" height="28" rx="2" fill="#cba8f3" stroke="#7c52b8" stroke-width="1.3"/>
+      <rect x="32" y="0" width="32" height="28" fill="#e7d6fa" stroke="#7c52b8" stroke-width="1.3"/>
+      <rect x="64" y="0" width="32" height="28" rx="2" fill="#d9c0f7" stroke="#7c52b8" stroke-width="1.3"/>
+    </g>
+    <text x="710" y="285" text-anchor="middle" class="font-mono dim-badge" fill="#7c52b8">1 × 3</text>
+  </g>
+  <g>
+    <text x="890" y="261" text-anchor="end" class="font-math vec-label" fill="#5a3299">q<tspan dy="4" font-size="13" font-style="normal">3</tspan></text>
+    <g transform="translate(902, 240)">
+      <rect x="0" y="0" width="32" height="28" rx="2" fill="#e7d6fa" stroke="#7c52b8" stroke-width="1.3"/>
+      <rect x="32" y="0" width="32" height="28" fill="#d9c0f7" stroke="#7c52b8" stroke-width="1.3"/>
+      <rect x="64" y="0" width="32" height="28" rx="2" fill="#cba8f3" stroke="#7c52b8" stroke-width="1.3"/>
+    </g>
+    <text x="950" y="285" text-anchor="middle" class="font-mono dim-badge" fill="#7c52b8">1 × 3</text>
+  </g>
+
+  <!-- ================= ROW 2: KEYS (W^K -> k1, k2, k3) ================= -->
+  <g transform="translate(64, 334)">
+    <g>
+      <rect x="0" y="0" width="22" height="18" fill="#fbd7a4" stroke="#c97a2b" stroke-width="1.1"/>
+      <rect x="22" y="0" width="22" height="18" fill="#fee8c8" stroke="#c97a2b" stroke-width="1.1"/>
+      <rect x="44" y="0" width="22" height="18" fill="#f7c47d" stroke="#c97a2b" stroke-width="1.1"/>
+      <rect x="0" y="18" width="22" height="18" fill="#fee8c8" stroke="#c97a2b" stroke-width="1.1"/>
+      <rect x="22" y="18" width="22" height="18" fill="#f7c47d" stroke="#c97a2b" stroke-width="1.1"/>
+      <rect x="44" y="18" width="22" height="18" fill="#fbd7a4" stroke="#c97a2b" stroke-width="1.1"/>
+      <rect x="0" y="36" width="22" height="18" fill="#f7c47d" stroke="#c97a2b" stroke-width="1.1"/>
+      <rect x="22" y="36" width="22" height="18" fill="#fbd7a4" stroke="#c97a2b" stroke-width="1.1"/>
+      <rect x="44" y="36" width="22" height="18" fill="#fee8c8" stroke="#c97a2b" stroke-width="1.1"/>
+      <rect x="0" y="54" width="22" height="18" fill="#fbd7a4" stroke="#c97a2b" stroke-width="1.1"/>
+      <rect x="22" y="54" width="22" height="18" fill="#fee8c8" stroke="#c97a2b" stroke-width="1.1"/>
+      <rect x="44" y="54" width="22" height="18" fill="#f7c47d" stroke="#c97a2b" stroke-width="1.1"/>
+    </g>
+    <text x="82" y="19" class="font-math" font-size="19" font-weight="700" fill="#9c5614">W<tspan dy="-6" font-size="12" font-style="normal">K</tspan></text>
+    <text x="118" y="18" class="font-mono dim-badge" fill="#c97a2b">(4 × 3)</text>
+    <text x="82" y="40" class="font-sans row-sub">Key Weight Matrix</text>
+    <rect x="82" y="49" width="118" height="23" rx="5" fill="#fef0dc" stroke="#f2cf9e" stroke-width="1"/>
+    <text x="141" y="65" text-anchor="middle" class="font-mono formula-text" fill="#9c5614">kᵢ = xᵢ · W<tspan dy="-4" font-size="9.5">K</tspan></text>
+  </g>
+
+  <line x1="292" y1="372" x2="365" y2="372" stroke="#cf8230" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#arrow-k)"/>
+
+  <!-- Outputs k1, k2, k3 (EXACTLY 1x3) -->
+  <g>
+    <text x="410" y="379" text-anchor="end" class="font-math vec-label" fill="#9c5614">k<tspan dy="4" font-size="13" font-style="normal">1</tspan></text>
+    <g transform="translate(422, 358)">
+      <rect x="0" y="0" width="32" height="28" rx="2" fill="#fbd7a4" stroke="#c97a2b" stroke-width="1.3"/>
+      <rect x="32" y="0" width="32" height="28" fill="#f7c47d" stroke="#c97a2b" stroke-width="1.3"/>
+      <rect x="64" y="0" width="32" height="28" rx="2" fill="#fee8c8" stroke="#c97a2b" stroke-width="1.3"/>
+    </g>
+    <text x="470" y="403" text-anchor="middle" class="font-mono dim-badge" fill="#c97a2b">1 × 3</text>
+  </g>
+  <g>
+    <text x="650" y="379" text-anchor="end" class="font-math vec-label" fill="#9c5614">k<tspan dy="4" font-size="13" font-style="normal">2</tspan></text>
+    <g transform="translate(662, 358)">
+      <rect x="0" y="0" width="32" height="28" rx="2" fill="#f7c47d" stroke="#c97a2b" stroke-width="1.3"/>
+      <rect x="32" y="0" width="32" height="28" fill="#fee8c8" stroke="#c97a2b" stroke-width="1.3"/>
+      <rect x="64" y="0" width="32" height="28" rx="2" fill="#fbd7a4" stroke="#c97a2b" stroke-width="1.3"/>
+    </g>
+    <text x="710" y="403" text-anchor="middle" class="font-mono dim-badge" fill="#c97a2b">1 × 3</text>
+  </g>
+  <g>
+    <text x="890" y="379" text-anchor="end" class="font-math vec-label" fill="#9c5614">k<tspan dy="4" font-size="13" font-style="normal">3</tspan></text>
+    <g transform="translate(902, 358)">
+      <rect x="0" y="0" width="32" height="28" rx="2" fill="#fee8c8" stroke="#c97a2b" stroke-width="1.3"/>
+      <rect x="32" y="0" width="32" height="28" fill="#fbd7a4" stroke="#c97a2b" stroke-width="1.3"/>
+      <rect x="64" y="0" width="32" height="28" rx="2" fill="#f7c47d" stroke="#c97a2b" stroke-width="1.3"/>
+    </g>
+    <text x="950" y="403" text-anchor="middle" class="font-mono dim-badge" fill="#c97a2b">1 × 3</text>
+  </g>
+
+  <!-- ================= ROW 3: VALUES (W^V -> v1, v2, v3) ================= -->
+  <g transform="translate(64, 452)">
+    <g>
+      <rect x="0" y="0" width="22" height="18" fill="#bce0f7" stroke="#3584b8" stroke-width="1.1"/>
+      <rect x="22" y="0" width="22" height="18" fill="#dceffb" stroke="#3584b8" stroke-width="1.1"/>
+      <rect x="44" y="0" width="22" height="18" fill="#97cdf2" stroke="#3584b8" stroke-width="1.1"/>
+      <rect x="0" y="18" width="22" height="18" fill="#dceffb" stroke="#3584b8" stroke-width="1.1"/>
+      <rect x="22" y="18" width="22" height="18" fill="#97cdf2" stroke="#3584b8" stroke-width="1.1"/>
+      <rect x="44" y="18" width="22" height="18" fill="#bce0f7" stroke="#3584b8" stroke-width="1.1"/>
+      <rect x="0" y="36" width="22" height="18" fill="#97cdf2" stroke="#3584b8" stroke-width="1.1"/>
+      <rect x="22" y="36" width="22" height="18" fill="#bce0f7" stroke="#3584b8" stroke-width="1.1"/>
+      <rect x="44" y="36" width="22" height="18" fill="#dceffb" stroke="#3584b8" stroke-width="1.1"/>
+      <rect x="0" y="54" width="22" height="18" fill="#bce0f7" stroke="#3584b8" stroke-width="1.1"/>
+      <rect x="22" y="54" width="22" height="18" fill="#dceffb" stroke="#3584b8" stroke-width="1.1"/>
+      <rect x="44" y="54" width="22" height="18" fill="#97cdf2" stroke="#3584b8" stroke-width="1.1"/>
+    </g>
+    <text x="82" y="19" class="font-math" font-size="19" font-weight="700" fill="#1d5c8a">W<tspan dy="-6" font-size="12" font-style="normal">V</tspan></text>
+    <text x="118" y="18" class="font-mono dim-badge" fill="#3584b8">(4 × 3)</text>
+    <text x="82" y="40" class="font-sans row-sub">Value Weight Matrix</text>
+    <rect x="82" y="49" width="118" height="23" rx="5" fill="#e2f2fc" stroke="#a8d5f2" stroke-width="1"/>
+    <text x="141" y="65" text-anchor="middle" class="font-mono formula-text" fill="#1d5c8a">vᵢ = xᵢ · W<tspan dy="-4" font-size="9.5">V</tspan></text>
+  </g>
+
+  <line x1="292" y1="490" x2="365" y2="490" stroke="#3a89be" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#arrow-v)"/>
+
+  <!-- Outputs v1, v2, v3 (EXACTLY 1x3) -->
+  <g>
+    <text x="410" y="497" text-anchor="end" class="font-math vec-label" fill="#1d5c8a">v<tspan dy="4" font-size="13" font-style="normal">1</tspan></text>
+    <g transform="translate(422, 476)">
+      <rect x="0" y="0" width="32" height="28" rx="2" fill="#bce0f7" stroke="#3584b8" stroke-width="1.3"/>
+      <rect x="32" y="0" width="32" height="28" fill="#97cdf2" stroke="#3584b8" stroke-width="1.3"/>
+      <rect x="64" y="0" width="32" height="28" rx="2" fill="#dceffb" stroke="#3584b8" stroke-width="1.3"/>
+    </g>
+    <text x="470" y="521" text-anchor="middle" class="font-mono dim-badge" fill="#3584b8">1 × 3</text>
+  </g>
+  <g>
+    <text x="650" y="497" text-anchor="end" class="font-math vec-label" fill="#1d5c8a">v<tspan dy="4" font-size="13" font-style="normal">2</tspan></text>
+    <g transform="translate(662, 476)">
+      <rect x="0" y="0" width="32" height="28" rx="2" fill="#97cdf2" stroke="#3584b8" stroke-width="1.3"/>
+      <rect x="32" y="0" width="32" height="28" fill="#dceffb" stroke="#3584b8" stroke-width="1.3"/>
+      <rect x="64" y="0" width="32" height="28" rx="2" fill="#bce0f7" stroke="#3584b8" stroke-width="1.3"/>
+    </g>
+    <text x="710" y="521" text-anchor="middle" class="font-mono dim-badge" fill="#3584b8">1 × 3</text>
+  </g>
+  <g>
+    <text x="890" y="497" text-anchor="end" class="font-math vec-label" fill="#1d5c8a">v<tspan dy="4" font-size="13" font-style="normal">3</tspan></text>
+    <g transform="translate(902, 476)">
+      <rect x="0" y="0" width="32" height="28" rx="2" fill="#dceffb" stroke="#3584b8" stroke-width="1.3"/>
+      <rect x="32" y="0" width="32" height="28" fill="#bce0f7" stroke="#3584b8" stroke-width="1.3"/>
+      <rect x="64" y="0" width="32" height="28" rx="2" fill="#97cdf2" stroke="#3584b8" stroke-width="1.3"/>
+    </g>
+    <text x="950" y="521" text-anchor="middle" class="font-mono dim-badge" fill="#3584b8">1 × 3</text>
+  </g>
+
+  <!-- ================= BOTTOM SUMMARY: STACKED Q, K, V MATRICES ================= -->
+  <line x1="40" y1="560" x2="1080" y2="560" stroke="#eae5dd" stroke-width="1"/>
+
+  <text x="40" y="598" class="font-sans row-title" fill="#1f2328">Result Matrices</text>
+  <text x="40" y="617" class="font-sans row-sub">(Stacked row-wise)</text>
+
+  <!-- Q pill -->
+  <rect x="186" y="576" width="286" height="54" rx="8" fill="#f7f1fe" stroke="#cbb0f2" stroke-width="1.2"/>
+  <text x="329" y="599" text-anchor="middle" class="font-mono summary-text" fill="#5a3299">Q = X · W<tspan dy="-4" font-size="10">Q</tspan><tspan dy="4"> = [q₁; q₂; q₃]</tspan></text>
+  <text x="329" y="619" text-anchor="middle" class="font-mono summary-dim" fill="#7c52b8">Query Matrix · shape (3 × 3)</text>
+
+  <!-- K pill -->
+  <rect x="490" y="576" width="286" height="54" rx="8" fill="#fff5e6" stroke="#f0c78e" stroke-width="1.2"/>
+  <text x="633" y="599" text-anchor="middle" class="font-mono summary-text" fill="#9c5614">K = X · W<tspan dy="-4" font-size="10">K</tspan><tspan dy="4"> = [k₁; k₂; k₃]</tspan></text>
+  <text x="633" y="619" text-anchor="middle" class="font-mono summary-dim" fill="#c97a2b">Key Matrix · shape (3 × 3)</text>
+
+  <!-- V pill -->
+  <rect x="794" y="576" width="286" height="54" rx="8" fill="#edf7fe" stroke="#a2d2f0" stroke-width="1.2"/>
+  <text x="937" y="599" text-anchor="middle" class="font-mono summary-text" fill="#1d5c8a">V = X · W<tspan dy="-4" font-size="10">V</tspan><tspan dy="4"> = [v₁; v₂; v₃]</tspan></text>
+  <text x="937" y="619" text-anchor="middle" class="font-mono summary-dim" fill="#3584b8">Value Matrix · shape (3 × 3)</text>
+
+  <!-- Footer dimension check -->
+  <rect x="40" y="648" width="1040" height="38" rx="7" fill="#f7f5f0" stroke="#e6dfd8" stroke-width="1"/>
+  <text x="560" y="672" text-anchor="middle" class="font-mono footer-note">
+    Dimension Check:   xᵢ (1×4) × W (4×3) = qᵢ, kᵢ, vᵢ (1×3)     |     Matrix Form:   X (3×4) × W (4×3) = Q, K, V (3×3)
+  </text>
+</svg>
