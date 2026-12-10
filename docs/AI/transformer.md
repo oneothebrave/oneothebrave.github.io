@@ -53,7 +53,7 @@ Decoder 层同样包含 Self-Attention 和 FFNN，但与 Encoder 不同的是，
 
 ![单个 Decoder 内部结构：包含 Self-Attention、Encoder-Decoder Attention 与 FFNN](/images/transformer-5.jpg)
 
-<figcaption>图 5：相比 Encoder，Decoder 在中间多了一层 Encoder-Decoder Attention（Cross-Attention）</figcaption>
+<figcaption>图 5：相比 Encoder，Decoder 在中间多了一层 Encoder-Decoder Attention（Cross-Attention）；注：底部的 Self-Attention 实际为 Masked Self-Attention</figcaption>
 </figure>
 
 以上就是 Encoder 和 Decoder 的宏观概述。接下来，我们深入到核心的第一站——输入是如何变成矩阵的。
@@ -171,7 +171,7 @@ Transformer 不会直接对离散 ID 做数学运算，而是通过一个 **Embe
 
 <figure>
 
-![单层 Encoder 数据流概览：输入向量依次流经 Self-Attention 和 Feed-Forward 层](/images/transformer-11.png)
+![单层 Encoder 数据流概览：输入向量 x1、x2、x3 依次流经 Self-Attention（生成 z1、z2、z3）和独立 FFNN（生成 r1、r2、r3）](/images/transformer-11.svg)
 
 <figcaption>图 10：Encoder 内部数据流，每个位置向量在 Self-Attention 中交互，在 FFN 中独立变换</figcaption>
 </figure>
@@ -199,9 +199,9 @@ Transformer 不会直接对离散 ID 做数学运算，而是通过一个 **Embe
 
 <figure>
 
-![输入向量乘以 WQ、WK、WV 三个权重矩阵生成 q、k、v 向量](/images/transformer-13.jpg)
+![输入向量 x1、x2、x3（1×4）分别右乘投影权重矩阵 WQ、WK、WV（4×3），并行生成对应的 q、k、v 向量（1×3）](/images/transformer-13.svg)
 
-<figcaption>图 12：通过三组可训练投影矩阵，将每个输入向量映射为对应的 q、k、v 向量</figcaption>
+<figcaption>图 12：通过三组可训练投影权重矩阵（4×3），将每个输入向量（1×4）并行映射为对应的 q、k、v 向量（1×3）</figcaption>
 </figure>
 
 > [!NOTE]
@@ -238,7 +238,7 @@ result = d['color']
 
 <figure>
 
-![Self-Attention 第二步：通过 q1 与 k1、k2、k3 的点积计算注意力分数](/images/transformer-14.jpg)
+![Self-Attention 第二步：通过 q1 与 k1、k2、k3 的点积计算注意力分数（120、104、112）](/images/transformer-14.svg)
 
 <figcaption>图 13：以第一个词 “I” 为例，将 q1 分别与所有词的 k 向量做点积得到原始注意力分数</figcaption>
 </figure>
@@ -254,14 +254,14 @@ result = d['color']
 
 <figure>
 
-![Self-Attention 第三、四步：除以根号 dk 缩放后经过 Softmax 得到归一化权重](/images/transformer-15.jpg)
+![Self-Attention 第三、四步：分数除以根号 dk（8）得到 15、13、14，经 Softmax 归一化为 0.67、0.09、0.24](/images/transformer-15.svg)
 
 <figcaption>图 14：分数除以 √dk 缩放，再经 Softmax 归一化为总和为 1 的概率权重</figcaption>
 </figure>
 
 **第五步**：加权求和。将每个 `value` 向量乘以对应的 `Softmax` 权重并相加，完成信息的加权聚合。如果说前面的 $q$、$k$ 是在“寻找关联”，这一步就是在“提取并融合信息”。`Softmax` 算出的概率本质上是**权重**：
-- **高权重（`0.65`、`0.30`）**：保留该词的大部分特征信息（`value`）；
-- **低权重（`0.05`）**：过滤掉该词大部分无关信息。
+- **高权重（`0.67`、`0.24`）**：保留该词的大部分特征信息（`value`）；
+- **低权重（`0.09`）**：过滤掉该词大部分无关信息。
 
 换句话说，$q$ 与 $k$ 的点积只回答了“我该看谁？看多少？”，并不包含这个词真正的语义内容；只有乘以 $v$，模型才能把“注意力比例”转化为“具体的语义表示”。如果没有这一步，模型只知道谁重要，却拿不到重要的数据。
 
@@ -269,7 +269,7 @@ result = d['color']
 
 <figure>
 
-![Self-Attention 第五步：将 Softmax 权重与各 Value 向量相乘并求和得到输出 z1](/images/transformer-16.jpg)
+![Self-Attention 第五步：将 Softmax 权重（0.67、0.09、0.24）与各 Value 向量相乘并汇聚求和得到单个输出向量 z1](/images/transformer-16.svg)
 
 <figcaption>图 15：用 Softmax 权重对 Value 向量加权求和，得到融合上下文信息的输出向量 z1</figcaption>
 </figure>
@@ -298,7 +298,7 @@ $$
 Z = \text{Attention}(Q, K, V) = \text{softmax}\!\left(\frac{QK^T}{\sqrt{d_k}}\right)V
 $$
 
-想象你在自制一杯咖啡：`Softmax` 告诉你配方是“65% 浓缩咖啡 + 30% 牛奶 + 5% 厚奶泡”；乘以 $V$ 并相加的过程，就是按这个比例把咖啡液、牛奶和奶泡真正倒进杯子里混合；最后得到的 $z$，就是那杯调好的**卡布奇诺**。
+想象你在自制一杯咖啡：`Softmax` 告诉你配方是“67% 浓缩咖啡 + 24% 牛奶 + 9% 厚奶泡”；乘以 $V$ 并相加的过程，就是按这个比例把咖啡液、牛奶和奶泡真正倒进杯子里混合；最后得到的 $z$，就是那杯调好的**卡布奇诺**。
 
 > [!NOTE]
 > **$Z$ 的行数严格等于输入序列的长度（`seq_len`）。**
@@ -449,7 +449,7 @@ $$
 
 ![Decoder 整体架构图：包含 Masked Self-Attention、Encoder-Decoder Attention、FFN 以及顶部的 Linear 和 Softmax](/images/transformer-27.jpg)
 
-<figcaption>图 22：Decoder 堆叠层以及顶部的 Linear 与 Softmax 输出层</figcaption>
+<figcaption>图 22：Decoder 堆叠层以及顶部的 Linear 与 Softmax 输出层（注：每层底部的 Self-Attention 实际均为 Masked Self-Attention）</figcaption>
 </figure>
 
 在 Transformer 的分工中，Encoder 负责将输入序列编码为上下文感知的隐状态表示；Decoder 则一边参考 Encoder 提供的源句上下文，一边根据已经生成的 token 推测下一个 token。这里暗藏一个核心矛盾：**训练时我们知道完整答案，推理时却只能逐词生成。**为了避免训练慢到不可接受，模型必须在训练阶段把完整目标序列一次性并行输入，同时又严格禁止每个位置“偷看”后面的答案，从而与推理时的单向因果约束保持一致。破解这个矛盾的钥匙，就在 Decoder 的三层结构里。

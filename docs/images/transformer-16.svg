@@ -1,0 +1,262 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 756" width="1120" height="756" role="img" aria-labelledby="title desc">
+  <title id="title">Self-Attention Step 5: Weighted Sum of Value Vectors</title>
+  <desc id="desc">Multiplying value vectors v1, v2, v3 (each 1x3) by Softmax weights 0.67, 0.09, 0.24 and summing all three weighted vectors into a single context-aware output vector z1 (1x3).</desc>
+
+  <defs>
+    <style>
+      .font-sans { font-family: -apple-system, BlinkMacSystemFont, "Inter", "PingFang SC", "Segoe UI", sans-serif; }
+      .font-mono { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+      .font-math { font-family: Georgia, "Times New Roman", serif; font-style: italic; }
+      .title-text { font-size: 19px; font-weight: 600; fill: #1f2328; }
+      .subtitle-text { font-size: 13px; fill: #656d76; }
+      .row-label { font-size: 15px; font-weight: 600; fill: #3d3d3a; }
+      .row-hint { font-size: 11.5px; fill: #6c6a64; }
+      .token-word { font-size: 20px; font-weight: 600; fill: #1f2328; }
+      .vec-label { font-size: 17px; font-weight: 600; }
+      .score-formula { font-size: 15px; font-weight: 600; fill: #5a3299; }
+      .score-val { font-size: 17px; font-weight: 700; fill: #b45309; }
+      .scale-val { font-size: 18px; font-weight: 700; fill: #b45309; }
+      .prob-val { font-size: 19px; font-weight: 700; fill: #a9583e; }
+      .weight-tag { font-size: 13.5px; font-weight: 600; fill: #1d5c8a; }
+      .badge-text { font-size: 11.5px; font-weight: 600; fill: #5a3299; }
+      .out-formula { font-size: 13.5px; font-weight: 600; fill: #a94769; }
+      .footer-note { font-size: 12.5px; fill: #57606a; }
+    </style>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#3584b8"/>
+    </marker>
+    <marker id="arr-rose" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#c86588"/>
+    </marker>
+  </defs>
+
+  <!-- Crisp white canvas -->
+  <rect width="1120" height="756" rx="12" fill="#ffffff"/>
+
+  <!-- Header -->
+  <text x="40" y="40" class="font-sans title-text">Self-Attention Step 5: Weighted Sum → Output Vector z₁</text>
+  <text x="1080" y="40" text-anchor="end" class="font-mono subtitle-text">z₁ = 0.67·v₁ + 0.09·v₂ + 0.24·v₃</text>
+  <line x1="40" y1="54" x2="1080" y2="54" stroke="#eae5dd" stroke-width="1"/>
+
+  <!-- Subtle column highlight for current query token "I" -->
+  <rect x="250" y="66" width="246" height="232" rx="10" fill="#faf6ff" stroke="#decaf9" stroke-width="1.2"/>
+  <rect x="292" y="72" width="162" height="19" rx="9.5" fill="#efe4fd"/>
+  <text x="373" y="85" text-anchor="middle" class="font-sans badge-text">Current Query Token</text>
+
+  <!-- Row bands -->
+  <rect x="210" y="122" width="870" height="36" rx="6" fill="#f7f5f0" opacity="0.65"/>
+  <line x1="210" y1="166" x2="1080" y2="166" stroke="#eee9e1" stroke-width="1" stroke-dasharray="4 4"/>
+  <line x1="210" y1="210" x2="1080" y2="210" stroke="#eee9e1" stroke-width="1" stroke-dasharray="4 4"/>
+  <line x1="210" y1="254" x2="1080" y2="254" stroke="#eee9e1" stroke-width="1" stroke-dasharray="4 4"/>
+
+  <!-- Computation bands -->
+  <rect x="210" y="310" width="870" height="50" rx="8" fill="#fffaf2" stroke="#f3dab4" stroke-width="1"/>
+  <rect x="210" y="370" width="870" height="48" rx="8" fill="#fff7ea" stroke="#f0cfa0" stroke-width="1"/>
+  <rect x="210" y="428" width="870" height="52" rx="8" fill="#fdf4f0" stroke="#ebc4b4" stroke-width="1"/>
+  <rect x="210" y="492" width="870" height="72" rx="9" fill="#f3f9fe" stroke="#bddcf2" stroke-width="1.2"/>
+  <rect x="210" y="618" width="870" height="72" rx="10" fill="#fef5f8" stroke="#eab9cb" stroke-width="1.4"/>
+
+  <!-- Left labels -->
+  <text x="44" y="110" class="font-sans row-label">Input</text>
+  <text x="44" y="145" class="font-sans row-label">Embedding</text>
+  <text x="132" y="145" class="font-mono row-hint">(1×4)</text>
+  <text x="44" y="193" class="font-sans row-label" fill="#5a3299">Queries</text>
+  <text x="114" y="193" class="font-mono row-hint">(1×3)</text>
+  <text x="44" y="237" class="font-sans row-label" fill="#9c5614">Keys</text>
+  <text x="90" y="237" class="font-mono row-hint">(1×3)</text>
+  <text x="44" y="281" class="font-sans row-label" fill="#1d5c8a">Values</text>
+  <text x="104" y="281" class="font-mono row-hint">(1×3)</text>
+
+  <text x="44" y="340" class="font-sans row-label" fill="#9c5614">Score</text>
+  <text x="44" y="399" class="font-sans row-label" fill="#9c5614">Scale (÷ 8)</text>
+  <text x="44" y="459" class="font-sans row-label" fill="#a9583e">Softmax</text>
+  <text x="44" y="524" class="font-sans row-label" fill="#1d5c8a">Softmax × V</text>
+  <text x="44" y="542" class="font-mono row-hint">Weighted values</text>
+  <text x="44" y="650" class="font-sans row-label" fill="#a94769">Sum → Output</text>
+  <text x="44" y="668" class="font-mono row-hint">Single vector (1×3)</text>
+
+  <!-- Column headers -->
+  <text x="373" y="112" text-anchor="middle" class="font-sans token-word">I</text>
+  <text x="653" y="112" text-anchor="middle" class="font-sans token-word">am</text>
+  <text x="933" y="112" text-anchor="middle" class="font-sans token-word">Batman</text>
+
+  <!-- Embedding (1x4) -->
+  <g>
+    <text x="307" y="146" text-anchor="end" class="font-math vec-label" fill="#24415d">x<tspan dy="4" font-size="12" font-style="normal">1</tspan></text>
+    <g transform="translate(317, 130)">
+      <rect x="0" y="0" width="28" height="20" rx="2" fill="#dcebf8" stroke="#6c91b8" stroke-width="1.1"/>
+      <rect x="28" y="0" width="28" height="20" fill="#cee3f6" stroke="#6c91b8" stroke-width="1.1"/>
+      <rect x="56" y="0" width="28" height="20" fill="#e5f1fb" stroke="#6c91b8" stroke-width="1.1"/>
+      <rect x="84" y="0" width="28" height="20" rx="2" fill="#d5e7f7" stroke="#6c91b8" stroke-width="1.1"/>
+    </g>
+  </g>
+  <g>
+    <text x="587" y="146" text-anchor="end" class="font-math vec-label" fill="#24415d">x<tspan dy="4" font-size="12" font-style="normal">2</tspan></text>
+    <g transform="translate(597, 130)">
+      <rect x="0" y="0" width="28" height="20" rx="2" fill="#cee3f6" stroke="#6c91b8" stroke-width="1.1"/>
+      <rect x="28" y="0" width="28" height="20" fill="#e5f1fb" stroke="#6c91b8" stroke-width="1.1"/>
+      <rect x="56" y="0" width="28" height="20" fill="#c3dcf3" stroke="#6c91b8" stroke-width="1.1"/>
+      <rect x="84" y="0" width="28" height="20" rx="2" fill="#dcebf8" stroke="#6c91b8" stroke-width="1.1"/>
+    </g>
+  </g>
+  <g>
+    <text x="867" y="146" text-anchor="end" class="font-math vec-label" fill="#24415d">x<tspan dy="4" font-size="12" font-style="normal">3</tspan></text>
+    <g transform="translate(877, 130)">
+      <rect x="0" y="0" width="28" height="20" rx="2" fill="#e5f1fb" stroke="#6c91b8" stroke-width="1.1"/>
+      <rect x="28" y="0" width="28" height="20" fill="#c3dcf3" stroke="#6c91b8" stroke-width="1.1"/>
+      <rect x="56" y="0" width="28" height="20" fill="#dcebf8" stroke="#6c91b8" stroke-width="1.1"/>
+      <rect x="84" y="0" width="28" height="20" rx="2" fill="#cee3f6" stroke="#6c91b8" stroke-width="1.1"/>
+    </g>
+  </g>
+
+  <!-- Queries (1x3) -->
+  <g>
+    <text x="315" y="194" text-anchor="end" class="font-math vec-label" fill="#5a3299">q<tspan dy="4" font-size="12" font-style="normal">1</tspan></text>
+    <g transform="translate(325, 178)">
+      <rect x="0" y="0" width="32" height="20" rx="2" fill="#d9c0f7" stroke="#6d3eb5" stroke-width="1.4"/>
+      <rect x="32" y="0" width="32" height="20" fill="#cba8f3" stroke="#6d3eb5" stroke-width="1.4"/>
+      <rect x="64" y="0" width="32" height="20" rx="2" fill="#e7d6fa" stroke="#6d3eb5" stroke-width="1.4"/>
+    </g>
+  </g>
+  <g opacity="0.38">
+    <text x="595" y="194" text-anchor="end" class="font-math vec-label" fill="#5a3299">q<tspan dy="4" font-size="12" font-style="normal">2</tspan></text>
+    <g transform="translate(605, 178)">
+      <rect x="0" y="0" width="32" height="20" rx="2" fill="#cba8f3" stroke="#7c52b8" stroke-width="1.1"/>
+      <rect x="32" y="0" width="32" height="20" fill="#e7d6fa" stroke="#7c52b8" stroke-width="1.1"/>
+      <rect x="64" y="0" width="32" height="20" rx="2" fill="#d9c0f7" stroke="#7c52b8" stroke-width="1.1"/>
+    </g>
+  </g>
+  <g opacity="0.38">
+    <text x="875" y="194" text-anchor="end" class="font-math vec-label" fill="#5a3299">q<tspan dy="4" font-size="12" font-style="normal">3</tspan></text>
+    <g transform="translate(885, 178)">
+      <rect x="0" y="0" width="32" height="20" rx="2" fill="#e7d6fa" stroke="#7c52b8" stroke-width="1.1"/>
+      <rect x="32" y="0" width="32" height="20" fill="#d9c0f7" stroke="#7c52b8" stroke-width="1.1"/>
+      <rect x="64" y="0" width="32" height="20" rx="2" fill="#cba8f3" stroke="#7c52b8" stroke-width="1.1"/>
+    </g>
+  </g>
+
+  <!-- Keys (1x3) -->
+  <g>
+    <text x="315" y="238" text-anchor="end" class="font-math vec-label" fill="#9c5614">k<tspan dy="4" font-size="12" font-style="normal">1</tspan></text>
+    <g transform="translate(325, 222)">
+      <rect x="0" y="0" width="32" height="20" rx="2" fill="#fbd7a4" stroke="#c97a2b" stroke-width="1.2"/>
+      <rect x="32" y="0" width="32" height="20" fill="#f7c47d" stroke="#c97a2b" stroke-width="1.2"/>
+      <rect x="64" y="0" width="32" height="20" rx="2" fill="#fee8c8" stroke="#c97a2b" stroke-width="1.2"/>
+    </g>
+  </g>
+  <g>
+    <text x="595" y="238" text-anchor="end" class="font-math vec-label" fill="#9c5614">k<tspan dy="4" font-size="12" font-style="normal">2</tspan></text>
+    <g transform="translate(605, 222)">
+      <rect x="0" y="0" width="32" height="20" rx="2" fill="#f7c47d" stroke="#c97a2b" stroke-width="1.2"/>
+      <rect x="32" y="0" width="32" height="20" fill="#fee8c8" stroke="#c97a2b" stroke-width="1.2"/>
+      <rect x="64" y="0" width="32" height="20" rx="2" fill="#fbd7a4" stroke="#c97a2b" stroke-width="1.2"/>
+    </g>
+  </g>
+  <g>
+    <text x="875" y="238" text-anchor="end" class="font-math vec-label" fill="#9c5614">k<tspan dy="4" font-size="12" font-style="normal">3</tspan></text>
+    <g transform="translate(885, 222)">
+      <rect x="0" y="0" width="32" height="20" rx="2" fill="#fee8c8" stroke="#c97a2b" stroke-width="1.2"/>
+      <rect x="32" y="0" width="32" height="20" fill="#fbd7a4" stroke="#c97a2b" stroke-width="1.2"/>
+      <rect x="64" y="0" width="32" height="20" rx="2" fill="#f7c47d" stroke="#c97a2b" stroke-width="1.2"/>
+    </g>
+  </g>
+
+  <!-- Values (1x3, active sky-blue) -->
+  <g>
+    <text x="315" y="282" text-anchor="end" class="font-math vec-label" fill="#1d5c8a">v<tspan dy="4" font-size="12" font-style="normal">1</tspan></text>
+    <g transform="translate(325, 266)">
+      <rect x="0" y="0" width="32" height="20" rx="2" fill="#bce0f7" stroke="#3584b8" stroke-width="1.3"/>
+      <rect x="32" y="0" width="32" height="20" fill="#97cdf2" stroke="#3584b8" stroke-width="1.3"/>
+      <rect x="64" y="0" width="32" height="20" rx="2" fill="#dceffb" stroke="#3584b8" stroke-width="1.3"/>
+    </g>
+  </g>
+  <g>
+    <text x="595" y="282" text-anchor="end" class="font-math vec-label" fill="#1d5c8a">v<tspan dy="4" font-size="12" font-style="normal">2</tspan></text>
+    <g transform="translate(605, 266)">
+      <rect x="0" y="0" width="32" height="20" rx="2" fill="#97cdf2" stroke="#3584b8" stroke-width="1.3"/>
+      <rect x="32" y="0" width="32" height="20" fill="#dceffb" stroke="#3584b8" stroke-width="1.3"/>
+      <rect x="64" y="0" width="32" height="20" rx="2" fill="#bce0f7" stroke="#3584b8" stroke-width="1.3"/>
+    </g>
+  </g>
+  <g>
+    <text x="875" y="282" text-anchor="end" class="font-math vec-label" fill="#1d5c8a">v<tspan dy="4" font-size="12" font-style="normal">3</tspan></text>
+    <g transform="translate(885, 266)">
+      <rect x="0" y="0" width="32" height="20" rx="2" fill="#dceffb" stroke="#3584b8" stroke-width="1.3"/>
+      <rect x="32" y="0" width="32" height="20" fill="#bce0f7" stroke="#3584b8" stroke-width="1.3"/>
+      <rect x="64" y="0" width="32" height="20" rx="2" fill="#97cdf2" stroke="#3584b8" stroke-width="1.3"/>
+    </g>
+  </g>
+
+  <!-- Score row -->
+  <text x="373" y="341" text-anchor="middle" class="font-mono score-formula">q₁ · <tspan fill="#9c5614">k₁</tspan> <tspan fill="#57606a">=</tspan> <tspan class="score-val">120</tspan></text>
+  <text x="653" y="341" text-anchor="middle" class="font-mono score-formula">q₁ · <tspan fill="#9c5614">k₂</tspan> <tspan fill="#57606a">=</tspan> <tspan class="score-val">104</tspan></text>
+  <text x="933" y="341" text-anchor="middle" class="font-mono score-formula">q₁ · <tspan fill="#9c5614">k₃</tspan> <tspan fill="#57606a">=</tspan> <tspan class="score-val">112</tspan></text>
+
+  <!-- Scale row -->
+  <text x="373" y="400" text-anchor="middle" class="font-mono scale-val">15</text>
+  <text x="653" y="400" text-anchor="middle" class="font-mono scale-val">13</text>
+  <text x="933" y="400" text-anchor="middle" class="font-mono scale-val">14</text>
+
+  <!-- Softmax row -->
+  <text x="373" y="460" text-anchor="middle" class="font-mono prob-val">0.67</text>
+  <text x="653" y="460" text-anchor="middle" class="font-mono prob-val" fill="#b38879">0.09</text>
+  <text x="933" y="460" text-anchor="middle" class="font-mono prob-val">0.24</text>
+
+  <!-- Step 5a: Softmax x Value (visual opacity reflects attention weight!) -->
+  <!-- 0.67 * v1 (strong) -->
+  <g>
+    <text x="373" y="514" text-anchor="middle" class="font-mono weight-tag">0.67 × v₁</text>
+    <g transform="translate(325, 524)">
+      <rect x="0" y="0" width="32" height="26" rx="2" fill="#7fc1ee" stroke="#2673a8" stroke-width="1.5"/>
+      <rect x="32" y="0" width="32" height="26" fill="#5eb0ea" stroke="#2673a8" stroke-width="1.5"/>
+      <rect x="64" y="0" width="32" height="26" rx="2" fill="#a2d3f4" stroke="#2673a8" stroke-width="1.5"/>
+    </g>
+  </g>
+  <!-- 0.09 * v2 (faded / filtered out) -->
+  <g>
+    <text x="653" y="514" text-anchor="middle" class="font-mono weight-tag" opacity="0.55">0.09 × v₂</text>
+    <g transform="translate(605, 524)" opacity="0.28">
+      <rect x="0" y="0" width="32" height="26" rx="2" fill="#97cdf2" stroke="#3584b8" stroke-width="1.2"/>
+      <rect x="32" y="0" width="32" height="26" fill="#dceffb" stroke="#3584b8" stroke-width="1.2"/>
+      <rect x="64" y="0" width="32" height="26" rx="2" fill="#bce0f7" stroke="#3584b8" stroke-width="1.2"/>
+    </g>
+  </g>
+  <!-- 0.24 * v3 (moderate) -->
+  <g>
+    <text x="933" y="514" text-anchor="middle" class="font-mono weight-tag" opacity="0.82">0.24 × v₃</text>
+    <g transform="translate(885, 524)" opacity="0.62">
+      <rect x="0" y="0" width="32" height="26" rx="2" fill="#bce0f7" stroke="#3584b8" stroke-width="1.3"/>
+      <rect x="32" y="0" width="32" height="26" fill="#97cdf2" stroke="#3584b8" stroke-width="1.3"/>
+      <rect x="64" y="0" width="32" height="26" rx="2" fill="#dceffb" stroke="#3584b8" stroke-width="1.3"/>
+    </g>
+  </g>
+
+  <!-- Converging summation paths from 3 weighted values into ONE '+' node -> ONE output z1 -->
+  <path d="M 373 552 L 373 590 L 634 590" fill="none" stroke="#3584b8" stroke-width="1.7"/>
+  <line x1="653" y1="552" x2="653" y2="574" stroke="#3584b8" stroke-width="1.7"/>
+  <path d="M 933 552 L 933 590 L 672 590" fill="none" stroke="#3584b8" stroke-width="1.7"/>
+
+  <!-- '+' summation circle -->
+  <circle cx="653" cy="590" r="15" fill="#ffffff" stroke="#c86588" stroke-width="1.8"/>
+  <text x="653" y="596" text-anchor="middle" class="font-sans" font-size="20" font-weight="700" fill="#a94769">+</text>
+
+  <!-- Arrow down from '+' into single output vector z1 -->
+  <line x1="653" y1="605" x2="653" y2="633" stroke="#c86588" stroke-width="1.8" marker-end="url(#arr-rose)"/>
+
+  <!-- Single output vector z1 (1x3, rose-pink) + formula -->
+  <g>
+    <text x="588" y="661" text-anchor="end" class="font-math vec-label" fill="#a94769">z<tspan dy="4" font-size="13" font-style="normal">1</tspan></text>
+    <g transform="translate(600, 640)">
+      <rect x="0" y="0" width="35" height="28" rx="2" fill="#f9d2df" stroke="#c86588" stroke-width="1.6"/>
+      <rect x="35" y="0" width="35" height="28" fill="#f4b6cb" stroke="#c86588" stroke-width="1.6"/>
+      <rect x="70" y="0" width="35" height="28" rx="2" fill="#fce3ec" stroke="#c86588" stroke-width="1.6"/>
+    </g>
+    <text x="722" y="659" class="font-mono out-formula">= 0.67·v₁ + 0.09·v₂ + 0.24·v₃   (1 × 3)</text>
+  </g>
+
+  <!-- Footer -->
+  <rect x="40" y="706" width="1040" height="36" rx="7" fill="#f7f5f0" stroke="#e6dfd8" stroke-width="1"/>
+  <text x="560" y="729" text-anchor="middle" class="font-mono footer-note">
+    All three weighted value vectors sum into ONE context-aware vector z₁ for token "I" (repeat for q₂ → z₂, q₃ → z₃)
+  </text>
+</svg>
